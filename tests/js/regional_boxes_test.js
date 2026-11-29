@@ -11,7 +11,128 @@ const PAN2_DOG = '{"video_style":"realistic handheld documentary footage, natura
 const PAN2_POTTER = '{"video_style":"realistic handheld footage, one continuous shot","lighting":"soft overcast daylight","perspective_view":"eye-level medium shot","subjects_lifecycle":[{"subject_id":"<|Subject1|>","display_name":"potter","subject_attribute":"a woman in a clay-stained apron"}],"init_frame_visual_description":"A potter sits at a spinning wheel with a wet lump of clay, shelves of bowls behind her.","events":[{"event_index":0,"time_range_sec":"0 to 5","event_description":"She presses her thumbs into the clay and draws it up into a tall cylinder.","camera_motion":[{"time_range_sec":"0 to 5","camera_motion":["static"]}],"contained_actions":[{"time_range_sec":"0 to 5","action":"<|Subject1|> shapes the clay into a cylinder"}]}],"quality":{"video_quality":"sharp natural detail","text_logos_overlays":null,"artifacts":null}}';
 const PAN2_TWO_EVENTS = '{"video_style":"one continuous shot","lighting":"noon sun","perspective_view":"wide shot","subjects_lifecycle":[{"subject_id":"<|Subject1|>","display_name":"cyclist","subject_attribute":"a man in a yellow jersey"}],"init_frame_visual_description":"A cyclist waits at a crossing.","events":[{"event_index":0,"time_range_sec":"0 to 4","event_description":"He looks both ways.","camera_motion":[{"time_range_sec":"0 to 4","camera_motion":["static"]}],"contained_actions":[{"time_range_sec":"0 to 4","action":"<|Subject1|> looks left and right"}]},{"event_index":1,"time_range_sec":"4 to 10","event_description":"He rides off down the road.","camera_motion":[{"time_range_sec":"4 to 6","camera_motion":["static"]},{"time_range_sec":"6 to 10","camera_motion":["pan_right"]}],"contained_actions":[{"time_range_sec":"5 to 9","action":"<|Subject1|> pedals away"}]}],"quality":{"video_quality":"sharp","text_logos_overlays":null,"artifacts":null}}';
 
+// Ming-Image's own example prompt (inclusionAI/Ming-Image, assets/t2i_four_seasons_cabin_prompt.json, MIT License)
+const MING_SEASONS = require("node:fs").readFileSync(path.join(__dirname, "fixtures", "ming_four_seasons_prompt.json"), "utf8")
+    .replace(/\r\n/g, "\n").trimEnd();
+const mingBox = (tgt, desc, extra = {}) => ({id: "obj", kind: "place", desc, tgt, src: null, ref: 0, color: 0, relation: "", colors: [], ...extra});
+const stripBraces = (text) => text.replace(/[{}]/g, "");
+
 const tests = {
+    // ---- Figma-style layers (Ming-Image) ----
+    "Ming: upstream's example prompt reads and writes back byte for byte"() {
+        assert.equal(R.mingStringify(JSON.parse(MING_SEASONS)), MING_SEASONS);
+        const read = R.readMing(MING_SEASONS);
+        assert.equal(read.elements.length, 4);
+        assert.deepEqual(read.elements[0].tgt, [0, 0, 1000, 250]);
+        assert.deepEqual(read.elements[3].tgt, [0, 750, 1000, 1000]);
+        assert.equal(read.elements[1].colors[0], "#4FA9D8");
+        assert.ok(read.style.startsWith("High-resolution cinematic"));
+        assert.ok(read.lighting.startsWith("Four season-specific"));
+        // "h: 1" stays "h: 1": the coordinates of a box that did not move are written as they were read
+        assert.equal(R.writeMing(MING_SEASONS, read.elements, 2048, 2048, {style: read.style, lighting: read.lighting}), MING_SEASONS);
+    },
+
+    "Ming: coordinates as upstream's rewriter asks, inside the picture"() {
+        assert.equal(R.mingCoords([0, 0, 1000, 1000]), "cx: 0.500, cy: 0.500, w: 1.000, h: 1.000");
+        assert.equal(R.mingCoords([100, 250, 300, 750]), "cx: 0.500, cy: 0.200, w: 0.500, h: 0.200");
+        // an odd width: the center rounds where the box still fits
+        assert.equal(R.mingCoords([0, 1, 1000, 1000]), "cx: 0.500, cy: 0.500, w: 0.999, h: 1.000");
+        assert.equal(R.mingCoords([0, 0, 3, 3]), "cx: 0.002, cy: 0.002, w: 0.003, h: 0.003");
+        for (const text of ["cx: 0.500, cy: 0.200, w: 0.500, h: 0.200", "h: 0.2, w: 0.5, cy: 0.2, cx: 0.5", "cx=0.5 cy=0.2 w=0.5 h=0.2"]) {
+            assert.deepEqual(R.parseMingCoords(text), [100, 250, 300, 750], text);
+        }
+        assert.deepEqual(R.parseMingCoords({cx: 0.5, cy: 0.5, w: 1, h: 1}), [0, 0, 1000, 1000]);
+        // past the picture: clamped to it
+        assert.deepEqual(R.parseMingCoords("cx: 0.9, cy: 0.5, w: 0.4, h: 1"), [0, 700, 1000, 1000]);
+        for (const bad of ["cx: 0.5, cy: 0.5, w: 1", "", null, "cx: 0.5, cy: 0.5, w: 0, h: 1"]) assert.equal(R.parseMingCoords(bad), null, String(bad));
+    },
+
+    "Ming: aspect ratio as upstream's example says it"() {
+        assert.equal(R.mingAspect(2048, 2048), "1:1, 2048 × 2048 px");
+        assert.equal(R.mingAspect(1920, 1080), "16:9, 1920 × 1080 px");
+        assert.equal(R.mingAspect(832, 1248), "2:3, 832 × 1248 px");
+    },
+
+    "Ming: colors as #RRGGBB, other words kept, no repeats"() {
+        assert.deepEqual(R.mingColors(["#a9c7d2", "abc", " #FFF ", "#ffffff", "navy", "", "#12"]), ["#A9C7D2", "#AABBCC", "#FFFFFF", "navy", "#12"]);
+        assert.deepEqual(R.parseColorList("#a9c7d2, #d8e4de #7faf69;"), ["#A9C7D2", "#D8E4DE", "#7FAF69"]);
+        assert.equal(R.mingHex("red"), null);
+    },
+
+    "Ming: the boxes in stacking order, the plain prompt as the style, tags after the JSON"() {
+        const out = R.writeMing("A minimalist poster, flat vector <lora:paper:0.8>", [
+            mingBox([0, 0, 1000, 1000], "Cream paper background.", {relation: "Bottom layer.", colors: ["#f4ebd9"]}),
+            mingBox([200, 250, 700, 750], ""),
+            mingBox([800, 300, 900, 700], 'The word "CALM" in bold black sans-serif.', {colors: ["#111"]}),
+        ], 1024, 1024, {lighting: "Soft daylight."});
+        const [json, tag] = [out.slice(0, out.lastIndexOf("}") + 1), out.slice(out.lastIndexOf("}") + 1).trim()];
+        assert.equal(tag, "<lora:paper:0.8>");
+        const o = JSON.parse(json);
+        assert.deepEqual(Object.keys(o), ["canvas_settings", "layers"]);
+        assert.deepEqual(o.canvas_settings, {aspect_ratio: "1:1, 1024 × 1024 px", ambient_lighting: "Soft daylight.", image_style: "A minimalist poster, flat vector"});
+        // the box without a description is left out; each layer has exactly upstream's four keys, in its order
+        assert.equal(o.layers.length, 2);
+        assert.deepEqual(o.layers[0], {description: "Cream paper background.", coordinates: "cx: 0.500, cy: 0.500, w: 1.000, h: 1.000",
+            hierarchy_and_relation: "Bottom layer.", color_specs: ["#F4EBD9"]});
+        assert.deepEqual(Object.keys(o.layers[1]), ["description", "coordinates", "hierarchy_and_relation", "color_specs"]);
+        assert.equal(o.layers[1].color_specs[0], "#111111");
+        // written again: the layers are the prompt now, the style comes from them
+        assert.equal(R.writeMing(out, R.readMing(out).elements, 1024, 1024, {}), out);
+    },
+
+    "Ming: fields a layer or the canvas has that the panel does not edit are kept"() {
+        const prompt = JSON.stringify({canvas_settings: {aspect_ratio: "1:1, 1024 × 1024 px", ambient_lighting: "", image_style: "x", mood: "calm"},
+            layers: [{description: "a", coordinates: "cx: 0.5, cy: 0.5, w: 1, h: 1", hierarchy_and_relation: "", color_specs: [], opacity: 0.5}],
+            note: "kept"});
+        const read = R.readMing(prompt);
+        read.elements[0].tgt = [0, 0, 500, 500];
+        const o = JSON.parse(R.writeMing(prompt, read.elements, 1024, 1024, {}));
+        assert.equal(o.canvas_settings.mood, "calm");
+        assert.equal(o.layers[0].opacity, 0.5);
+        assert.equal(o.note, "kept");
+        // the box moved: its coordinates are the panel's
+        assert.equal(o.layers[0].coordinates, "cx: 0.250, cy: 0.250, w: 0.500, h: 0.500");
+    },
+
+    "Ming: layers that lost their braces to sd-dynamic-prompts are read"() {
+        const stripped = stripBraces(MING_SEASONS);
+        assert.ok(R.layoutStripped(stripped));
+        assert.ok(!R.layoutStripped(MING_SEASONS));
+        const read = R.readMing(`${stripped} <lora:x:1>`);
+        assert.equal(read.elements.length, 4);
+        assert.equal(read.elements[2].desc, JSON.parse(MING_SEASONS).layers[2].description);
+        assert.equal(R.mingExtra(`${stripped} <lora:x:1>`), "<lora:x:1>");
+        // Write puts them back
+        assert.deepEqual(JSON.parse(R.writeMing(stripped, read.elements, 2048, 2048, {style: read.style, lighting: read.lighting})), JSON.parse(MING_SEASONS));
+    },
+
+    "Ming: a new size changes only the aspect ratio, and only the one the panel writes"() {
+        const next = R.rescaleMing(MING_SEASONS, 1024, 1536);
+        assert.equal(next, MING_SEASONS.replace("1:1, 2048 × 2048 px", "2:3, 1024 × 1536 px"));
+        assert.equal(R.rescaleMing(MING_SEASONS, 2048, 2048), null);
+        assert.equal(R.rescaleMing(MING_SEASONS.replace("1:1, 2048 × 2048 px", "square"), 1024, 1024), null);
+        assert.equal(R.rescaleMing("a cat", 1024, 1024), null);
+    },
+
+    "Ming: no boxes turns the layers back into the style; plain prompts and other formats are not layers"() {
+        const read = R.readMing(MING_SEASONS);
+        assert.equal(R.writeMing(`${MING_SEASONS} <lora:x:1>`, [], 2048, 2048, {}), `${read.style} <lora:x:1>`);
+        assert.equal(R.writeMing("a cat", [], 1024, 1024, {}), "a cat");
+        for (const other of ["a cat", '{"summary":{"caption":"x"},"items":[]}', '[{"id": "a", "bbox": [0, 0, 1, 1], "desc": "x"}]', '{"layers": "x"}']) {
+            assert.equal(R.parseMing(other), null, other);
+        }
+        assert.equal(R.mingTag(mingBox([0, 0, 1, 1], "A very long description of the layer here"), 0), "1 A very long description…");
+        assert.equal(R.mingTag(mingBox([0, 0, 1, 1], ""), 2), "3 layer");
+    },
+
+    "Ming: auto picks it for the ming preset and Ming-Image checkpoints"() {
+        for (const [preset, ckpt] of [["ming", "x.safetensors"], ["sd", "ming_image_0.2_design_int8_convrot.safetensors"], ["sd", "Ming-Image\\design_bf16.safetensors"]]) {
+            assert.equal(R.resolveFormat("auto", preset, ckpt), "ming", ckpt);
+        }
+        for (const ckpt of ["streaming_xl.safetensors", "warming_light.safetensors"]) assert.equal(R.resolveFormat("auto", "sd", ckpt), "none", ckpt);
+        assert.equal(R.resolveFormat("ming", "moss", ""), "ming");
+    },
+
     // ---- coordinates (FLUX 3) ----
     "layout element in Black Forest Labs' style"() {
         const json = R.buildLayout([{id: "obj_1", desc: "a red balloon", kind: "place", tgt: [80, 60, 480, 380]}]);

@@ -8,6 +8,9 @@
 //     (scripts/regional_boxes.py), and a note per box in the prompt: "Inside the red box: ...".
 //   Layout JSON (MOSS-Image): the whole prompt becomes OpenMOSS's layout, the prompt's text as the scene caption
 //     {"summary", "items": [{"label", "caption", "text", "bbox"}]}, boxes in pixels from the picture's center.
+//   Figma-style layers (Ming-Image 0.2 Design): the whole prompt becomes Ming-Image's structured caption,
+//     {"canvas_settings", "layers": [{"description", "coordinates", "hierarchy_and_relation", "color_specs"}]}, the
+//     boxes from the background to the front, each one's center and size as shares of the picture.
 //   World-state caption (PAN 2): the whole prompt becomes PAN 2's JSON description of a clip; instead of the frame,
 //     a timeline of events, camera moves and the actions of each subject.
 //
@@ -25,7 +28,7 @@
         ref: "ref",           // box edit: from a reference, src_bbox -> tgt_bbox (move, keep, replace)
         remove: "remove",     // box edit: from a reference, src_bbox -> gone
     };
-    const FORMATS = {auto: "auto", coords: "coords", marks: "marks", moss: "moss", pan2: "pan2", none: "none"};
+    const FORMATS = {auto: "auto", coords: "coords", marks: "marks", moss: "moss", ming: "ming", pan2: "pan2", none: "none"};
     // the same names and order as PALETTE in lib_regional_boxes/marks.py: the note names the color the box is drawn in
     const PALETTE = [
         ["red", "#ff0000"], ["blue", "#0050ff"], ["green", "#00b400"], ["yellow", "#ffd400"],
@@ -424,27 +427,34 @@
                 // not JSON: the prompt is a plain scene
             }
         } else if (/^"(summary|items)"\s*:/.test(text)) {
-            // the summary's keys follow "summary": until a root key closes it again
-            try {
-                const reader = strippedReader(text, 0);
-                const layout = {};
-                let into = layout;
-                for (const [key, v] of reader.pairs()) {
-                    if (v === NESTED) into = layout[key] = {};
-                    else if (MOSS_ROOT_KEYS.includes(key)) (into = layout)[key] = v;
-                    else into[key] = v;
-                }
-                if (isLayout(layout)) return parts(layout, reader.end(), true);
-            } catch (e) {
-                // a scene that only starts like a layout
-            }
+            const found = readStripped(text, MOSS_ROOT_KEYS);
+            if (found && isLayout(found.layout)) return parts(found.layout, found.end, true);
         }
         return parts(null, 0, false);
     }
 
+    // a JSON object at the start of text that lost its braces: a nested object's keys follow its own key until one of
+    // rootKeys closes it again. {layout, end}, or null when it is not stripped JSON
+    function readStripped(text, rootKeys) {
+        try {
+            const reader = strippedReader(text, 0);
+            const layout = {};
+            let into = layout;
+            for (const [key, v] of reader.pairs()) {
+                if (v === NESTED) into = layout[key] = {};
+                else if (rootKeys.includes(key)) (into = layout)[key] = v;
+                else into[key] = v;
+            }
+            return {layout, end: reader.end()};
+        } catch (e) {
+            // a scene that only starts like a layout
+            return null;
+        }
+    }
+
     // whether the prompt holds a layout, of either format, that has lost its braces
     function layoutStripped(prompt) {
-        if (mossParts(prompt).stripped) return true;
+        if (mossParts(prompt).stripped || mingParts(prompt).stripped) return true;
         const span = findLayoutSpan(prompt);
         if (!span) return false;
         try {
@@ -553,6 +563,236 @@
         if (!ours) return null;
         layout.items.forEach((o, i) => { o.bbox = mossBox(done[i].tgt, to[0], to[1]); });
         return joinMoss(JSON.stringify(layout), parts);
+    }
+
+    // ---- Figma-style layers (Ming-Image 0.2 Design) ----
+    // The whole prompt becomes Ming-Image's structured caption (its README and assets/t2i_rewriter_system_prompt.txt):
+    //   {"canvas_settings": {"aspect_ratio", "ambient_lighting", "image_style"},
+    //    "layers": [{"description", "coordinates", "hierarchy_and_relation", "color_specs": ["#RRGGBB", ...]}]}
+    // Layers go from the background to the topmost overlay: the order of the boxes is their stacking order. coordinates is
+    // one string, "cx: 0.500, cy: 0.500, w: 1.000, h: 1.000": the box's center and size as shares of the picture, so the
+    // boxes do not depend on its size; only aspect_ratio does ("1:1, 2048 × 2048 px", as upstream's example). Written
+    // indented the way upstream's example prompt is (assets/t2i_four_seasons_cabin_prompt.json), lists of colors on
+    // one line. Forge's tags stay out of the JSON, after it, as with MOSS-Image.
+
+    const MING_ROOT_KEYS = ["canvas_settings", "layers"];
+    const MING_CANVAS_KEYS = ["aspect_ratio", "ambient_lighting", "image_style"];
+    // the fields of a layer the panel edits; any other one is kept as it was read and written back
+    const MING_LAYER_KEYS = ["description", "coordinates", "hierarchy_and_relation", "color_specs"];
+    const MING_ASPECT = /^\s*\d+\s*:\s*\d+\s*,\s*\d+\s*[×x]\s*\d+\s*px\s*$/i;
+
+    function gcd(a, b) {
+        return b ? gcd(b, a % b) : a;
+    }
+
+    // "16:9, 1920 × 1080 px"
+    function mingAspect(w, h) {
+        const W = Math.round(w), H = Math.round(h), g = gcd(W, H) || 1;
+        return `${W / g}:${H / g}, ${W} × ${H} px`;
+    }
+
+    function thousandths(n) {
+        return (n / 1000).toFixed(3);
+    }
+
+    // 0-1000 grid [top, left, bottom, right] -> "cx: ..., cy: ..., w: ..., h: ...", in whole thousandths; the center is
+    // kept where the rounded box still lies inside the picture
+    function mingCoords(box) {
+        const [t, l, b, r] = exactBox(box);
+        const w = Math.round(r - l), h = Math.round(b - t);
+        const fit = (c, size) => Math.max(Math.ceil(size / 2), Math.min(1000 - Math.ceil(size / 2), Math.round(c)));
+        return `cx: ${thousandths(fit((l + r) / 2, w))}, cy: ${thousandths(fit((t + b) / 2, h))}, w: ${thousandths(w)}, h: ${thousandths(h)}`;
+    }
+
+    // a layer's coordinates (the string, or an object with cx, cy, w and h) -> the 0-1000 grid box; null when unreadable
+    function parseMingCoords(value) {
+        const found = {};
+        if (value && typeof value === "object" && !Array.isArray(value)) {
+            for (const k of ["cx", "cy", "w", "h"]) if (Number.isFinite(Number(value[k]))) found[k] = Number(value[k]);
+        } else {
+            const re = /\b(cx|cy|w|h)\s*[:=]\s*(-?\d*\.?\d+(?:[eE][+-]?\d+)?)/g;
+            let m;
+            while ((m = re.exec(String(value || ""))) !== null) if (!(m[1] in found)) found[m[1]] = Number(m[2]);
+        }
+        if (!["cx", "cy", "w", "h"].every((k) => Number.isFinite(found[k]))) return null;
+        const {cx, cy, w, h} = found;
+        // to a millionth of the grid: 0.2 + 0.1 is 0.30000000000000004 in floating point
+        const grid = (v) => Math.round(v * 1e9) / 1e6;
+        const box = exactBox([grid(cy - h / 2), grid(cx - w / 2), grid(cy + h / 2), grid(cx + w / 2)]);
+        return box[2] > box[0] && box[3] > box[1] ? box : null;
+    }
+
+    // "#a9c7d2", "a9c7d2" or "#abc" -> "#A9C7D2"; null for anything that is not a hex color
+    function mingHex(value) {
+        const m = /^\s*#?([0-9a-f]{3}|[0-9a-f]{6})\s*$/i.exec(String(value || ""));
+        if (!m) return null;
+        const hex = m[1].length === 3 ? m[1].replace(/./g, "$&$&") : m[1];
+        return `#${hex.toUpperCase()}`;
+    }
+
+    // a layer's colors: hex ones as #RRGGBB, any other word kept as written (a hand-written layout may name a color);
+    // without blanks or repeats
+    function mingColors(list) {
+        const seen = new Set();
+        return (Array.isArray(list) ? list : []).map((c) => mingHex(c) || String(c).trim()).filter((c) => {
+            const key = c.toLowerCase();
+            if (!c || seen.has(key)) return false;
+            seen.add(key);
+            return true;
+        });
+    }
+
+    // "#A9C7D2, #D8E4DE" or "#a9c7d2 #d8e4de" as typed -> the list
+    function parseColorList(text) {
+        return mingColors(String(text || "").split(/[\s,;]+/));
+    }
+
+    function isMingComplete(el) {
+        return !!el.tgt && !!splitTags(el.desc).text;
+    }
+
+    // the box's tag on the frame: its number in the stack and the start of its description
+    function mingTag(el, i) {
+        const words = splitTags(el.desc).text.replace(/\s+/g, " ").trim();
+        const shown = words.length > 24 ? `${words.slice(0, 23).trimEnd()}…` : words;
+        return `${i + 1} ${shown || "layer"}`;
+    }
+
+    // the coordinates as read, while the box is still where they put it: Read then Write keeps "h: 1" as "h: 1"
+    function mingLayer(el) {
+        const coords = el.coords && JSON.stringify(exactBox(el.coords.box)) === JSON.stringify(exactBox(el.tgt))
+            ? el.coords.value : mingCoords(el.tgt);
+        const layer = {description: String(el.desc).trim(), coordinates: coords,
+            hierarchy_and_relation: String(el.relation || "").trim(), color_specs: mingColors(el.colors)};
+        for (const [k, v] of Object.entries(el.keep || {})) if (!MING_LAYER_KEYS.includes(k)) layer[k] = v;
+        return layer;
+    }
+
+    // JSON indented by two spaces, a list of plain values on one line: upstream's example prompt, byte for byte
+    function mingStringify(value, indent = "") {
+        const inner = `${indent}  `;
+        if (Array.isArray(value)) {
+            if (value.every((v) => v === null || typeof v !== "object")) return `[${value.map((v) => JSON.stringify(v)).join(", ")}]`;
+            return `[\n${value.map((v) => inner + mingStringify(v, inner)).join(",\n")}\n${indent}]`;
+        }
+        if (value && typeof value === "object") {
+            const entries = Object.entries(value);
+            if (!entries.length) return "{}";
+            return `{\n${entries.map(([k, v]) => `${inner}${JSON.stringify(k)}: ${mingStringify(v, inner)}`).join(",\n")}\n${indent}}`;
+        }
+        return JSON.stringify(value);
+    }
+
+    function isMing(o) {
+        if (!o || typeof o !== "object" || Array.isArray(o) || !Array.isArray(o.layers)) return false;
+        if (!o.layers.every((l) => l && typeof l === "object" && !Array.isArray(l))) return false;
+        const canvas = o.canvas_settings;
+        return canvas === undefined || (!!canvas && typeof canvas === "object" && !Array.isArray(canvas));
+    }
+
+    // the prompt split into its layers (null when it holds none), the words after them and Forge's tags; intact, or
+    // with the braces sd-dynamic-prompts strips
+    function mingParts(prompt) {
+        const {text, tags} = splitOuterTags(prompt);
+        const outer = tags.filter((t, i) => tags.indexOf(t) === i);
+        const parts = (layout, end, stripped) => ({layout, stripped,
+            tags: layout ? outer.filter((t) => !text.slice(0, end).includes(t)) : splitTags(prompt).tags,
+            rest: layout ? text.slice(end).replace(/^[\s,]+|[\s,]+$/g, "").replace(/\s*,[\s,]*/g, ", ") : ""});
+        if (text.startsWith("{")) {
+            const end = objectEnd(text);
+            try {
+                const o = end > 0 ? JSON.parse(text.slice(0, end)) : null;
+                if (isMing(o)) return parts(o, end, false);
+            } catch (e) {
+                // not JSON: a plain prompt
+            }
+        } else if (/^"(canvas_settings|layers)"\s*:/.test(text)) {
+            const found = readStripped(text, MING_ROOT_KEYS);
+            if (found && isMing(found.layout)) return parts(found.layout, found.end, true);
+        }
+        return parts(null, 0, false);
+    }
+
+    function parseMing(prompt) {
+        return mingParts(prompt).layout;
+    }
+
+    // the canvas settings of the layers in the prompt; else, for a plain prompt, the prompt as the style
+    function mingCanvas(prompt) {
+        const current = parseMing(prompt);
+        if (!current) return {style: splitTags(prompt).text, lighting: ""};
+        const canvas = current.canvas_settings || {};
+        return {style: String(canvas.image_style || "").trim(), lighting: String(canvas.ambient_lighting || "").trim()};
+    }
+
+    // what follows the layers in the prompt: the words after them, then Forge's tags (the panel's Additional prompt)
+    function mingExtra(prompt) {
+        const parts = mingParts(prompt);
+        return [parts.rest, parts.tags.join(" ")].filter(Boolean).join(" ");
+    }
+
+    // the prompt with the boxes as layers for a w x h picture; without boxes, the layers turn back into their style.
+    // options.style and options.lighting are the panel's fields: a plain prompt typed in place of the layers is the
+    // style; options.extra, when given, replaces what follows the layers (a Forge tag the prompt has and it lacks is kept)
+    function writeMing(prompt, elements, w, h, options) {
+        const o = options || {};
+        const parts = mingParts(prompt);
+        const current = parts.layout;
+        const before = (current && current.canvas_settings) || {};
+        const style = (!current && splitTags(prompt).text) || String(o.style || "").trim() || String(before.image_style || "").trim();
+        const lighting = typeof o.lighting === "string" ? o.lighting.trim() : String(before.ambient_lighting || "").trim();
+        if (typeof o.extra === "string") {
+            const extra = o.extra.trim();
+            Object.assign(parts, {rest: extra, tags: parts.tags.filter((tag) => !extra.includes(tag))});
+        }
+        const layers = elements.filter(isMingComplete).map(mingLayer);
+        if (!layers.length) return current ? joinMoss(style, parts) : prompt;
+        const canvas = {aspect_ratio: mingAspect(w, h), ambient_lighting: lighting, image_style: style};
+        // the canvas settings' other fields stay as they were
+        for (const [k, v] of Object.entries(before)) if (!MING_CANVAS_KEYS.includes(k)) canvas[k] = v;
+        const root = {canvas_settings: canvas, layers};
+        for (const [k, v] of Object.entries(current || {})) if (!MING_ROOT_KEYS.includes(k)) root[k] = v;
+        return joinMoss(mingStringify(root), parts);
+    }
+
+    // the panel's elements and canvas fields from the layers in the prompt; null when there are none. A layer whose
+    // coordinates cannot be read has no box and is left out
+    function readMing(prompt) {
+        const layout = parseMing(prompt);
+        if (!layout) return null;
+        const elements = [];
+        layout.layers.forEach((o) => {
+            const box = parseMingCoords(o.coordinates);
+            if (!box) return;
+            const i = elements.length;
+            const keep = Object.fromEntries(Object.entries(o).filter(([k]) => !MING_LAYER_KEYS.includes(k)));
+            elements.push({id: `obj_${i + 1}`, kind: KINDS.place, desc: String(o.description || ""),
+                relation: String(o.hierarchy_and_relation || ""), colors: mingColors(o.color_specs),
+                coords: {value: o.coordinates, box}, ...(Object.keys(keep).length ? {keep} : {}),
+                tgt: box, src: null, ref: 0, color: i % PALETTE.length, label: "object", text: ""});
+        });
+        return {elements, ...mingCanvas(prompt)};
+    }
+
+    // the aspect ratio the layers in the prompt name: null when there is none, or it is not in the form the panel writes
+    function mingWrittenAspect(prompt) {
+        const layout = parseMing(prompt);
+        const value = layout && layout.canvas_settings && layout.canvas_settings.aspect_ratio;
+        return typeof value === "string" ? value : null;
+    }
+
+    // the prompt with its aspect_ratio set for a w x h picture, when it is one the panel writes ("W:H, W × H px") and
+    // names another size; null when there is nothing to change. Only that string changes: the rest stays as written
+    function rescaleMing(prompt, w, h) {
+        const parts = mingParts(prompt);
+        if (!parts.layout || parts.stripped) return null;
+        const now = mingWrittenAspect(prompt);
+        const next = mingAspect(w, h);
+        if (now === null || now === next || !MING_ASPECT.test(now)) return null;
+        const re = /("aspect_ratio"\s*:\s*)"((?:[^"\\]|\\.)*)"/;
+        const m = re.exec(prompt);
+        if (!m || JSON.parse(`"${m[2]}"`) !== now) return null;
+        return prompt.slice(0, m.index) + m[1] + JSON.stringify(next) + prompt.slice(m.index + m[0].length);
     }
 
     // ---- LoRAs from Forge's own cards ----
@@ -1001,21 +1241,26 @@
         return joinMoss(buildPan2(model), parts);
     }
 
-    // Auto: coordinates for FLUX 3, marks for Qwen-Image 2.1, layout JSON for MOSS-Image, a world-state caption for PAN 2,
+    // Auto: coordinates for FLUX 3, marks for Qwen-Image 2.1, layout JSON for MOSS-Image, layers for Ming-Image, a
+    // world-state caption for PAN 2,
     // nothing for the other models
     function resolveFormat(choice, preset, checkpoint) {
-        if (choice === FORMATS.coords || choice === FORMATS.marks || choice === FORMATS.moss || choice === FORMATS.pan2) return choice;
+        if ([FORMATS.coords, FORMATS.marks, FORMATS.moss, FORMATS.ming, FORMATS.pan2].includes(choice)) return choice;
         const loaded = `${preset || ""} ${checkpoint || ""}`;
         if (preset === "pan2" || /(?<![a-z])pan[\s_.-]?2(?!\d)/i.test(checkpoint || "")) return FORMATS.pan2;
         if (/flux[-_.]?3/i.test(loaded)) return FORMATS.coords;
         if (preset === "qwen21" || /qwen[\s_.-]*(image)?[\s_.-]*2[\s_.]?1/i.test(checkpoint || "")) return FORMATS.marks;
         if (preset === "moss" || /moss/i.test(checkpoint || "")) return FORMATS.moss;
+        // "ming" as a word of its own: not the one in "streaming" or "warming"
+        if (preset === "ming" || /(?<![a-z])ming(?![a-z])/i.test(checkpoint || "")) return FORMATS.ming;
         return FORMATS.none;
     }
 
     const api = {KINDS, FORMATS, PALETTE, buildLayout, writeLayout, readLayout, findLayoutSpan, elementJson, isComplete,
         buildNotes, writeNotes, marksPayload, marksOf, MOSS_LABELS, MOSS_CANVASES, mossBox, gridBox, isMossComplete, mossTag, parseMoss,
-        mossParts, mossExtra, layoutStripped, mossCaption, parseMeta, mossTags, writeMoss, readMoss, mossOutOfBounds, rescaleMoss, moveBox, resizeBox, centerBox, resizeByTarget, createHistory, GUIDES,
+        mossParts, mossExtra, layoutStripped, mossCaption, parseMeta, mossTags, writeMoss, readMoss, mossOutOfBounds, rescaleMoss,
+        mingAspect, mingCoords, parseMingCoords, mingHex, mingColors, parseColorList, isMingComplete, mingTag, mingLayer,
+        mingStringify, mingParts, parseMing, mingCanvas, mingExtra, writeMing, readMing, mingWrittenAspect, rescaleMing, moveBox, resizeBox, centerBox, resizeByTarget, createHistory, GUIDES,
         snapTargets, snapMove, snapPoint, clampView, zoomView,
         cardPrompt, hasNetwork, toggleNetwork,
         PAN2_CAMERA, pan2Id, pan2Duration, pan2Range, parsePan2Range, newPan2, pan2Object, buildPan2, parsePan2, pan2Parts, pan2Extra, readPan2,
@@ -1030,7 +1275,7 @@
 
     const LABELS = {place: "place", add: "add new", ref: "from reference", remove: "remove"};
     const FORMAT_LABELS = {auto: "Auto (by the loaded model)", coords: "FLUX 3 Image Klein (coordinates in the prompt)", marks: "Qwen-Image 2.1 (marks on the picture)",
-        moss: "MOSS-Image (layout JSON in the prompt)", pan2: "PAN 2 (timeline of the clip in the prompt)"};
+        moss: "MOSS-Image (layout JSON in the prompt)", ming: "Ming-Image (layers JSON in the prompt)", pan2: "PAN 2 (timeline of the clip in the prompt)"};
 
     function el(tag, attrs, ...children) {
         const node = document.createElement(tag);
@@ -1751,15 +1996,16 @@
         // armed: {i, which} for the next drag; color: palette index, kept for life so a note's color never changes
         // written: the [Width, Height] the MOSS layout in the prompt was written or read at
         // alert: why the last Write to prompt did nothing, shown until the prompt changes
-        // caption, extra: the Scene and Additional prompt fields, the layout's caption and what follows the layout; edited: which of
-        // them were typed into since the last Write or Read (the others follow the prompt)
+        // caption, extra: the Scene and Additional prompt fields, the layout's caption and what follows the layout; style,
+        // lighting: Ming-Image's Style and Lighting (canvas_settings); edited: which of them were typed into since the last
+        // Write or Read (the others follow the prompt)
         // last: txt2img shows its last picture behind the boxes; hidden: the boxes are hidden, to see the picture whole
         // which: the selected element's box the arrow keys move ("tgt", or "src" where it is in a reference)
         // guides: the composition guides over the frame (a key of GUIDES), remembered by the browser
         // snap: the boxes snap to the lines while drawn, moved or resized (Alt leaves them free), remembered by the browser
         const state = {elements: [], selected: -1, armed: null, counter: 0, format: FORMATS.auto, draw: true,
-            meta: "", canvas: "single", written: null, note: "", alert: "", caption: "", extra: "",
-            edited: {caption: false, extra: false}, last: true, hidden: false, which: "tgt", guides: savedGuides(), snap: savedSnap()};
+            meta: "", canvas: "single", written: null, note: "", alert: "", caption: "", extra: "", style: "", lighting: "",
+            edited: {caption: false, extra: false, style: false, lighting: false}, last: true, hidden: false, which: "tgt", guides: savedGuides(), snap: savedSnap()};
         let listedSize = "";
         const history = createHistory();
 
@@ -1829,8 +2075,20 @@
         const picker = createLoraPicker(app, tab, host);
         const extraLora = loraButton(picker, extraInput, (v) => { extraInput.value = state.extra = v; state.edited.extra = true; },
             "Add a LoRA from Forge's Lora tab, with its weight and trigger words: after the layout, it acts on the whole picture");
+        // Ming-Image's canvas settings: the look of the whole picture and its light (the aspect ratio comes from Width x Height)
+        const styleInput = el("textarea", {class: "regional-boxes-scene-text regional-boxes-ac", rows: "2",
+            placeholder: "The whole picture: medium, style, composition, camera... (a plain prompt typed instead of the layers lands here)",
+            title: "The picture's style and composition (canvas_settings.image_style)",
+            oninput: (ev) => { state.style = ev.target.value; state.edited.style = true; state.alert = ""; checkSize(); }});
+        const lightingInput = el("textarea", {class: "regional-boxes-scene-text regional-boxes-ac", rows: "2",
+            placeholder: "Soft diffuse daylight from the left, warm and even...",
+            title: "The light over the whole picture (canvas_settings.ambient_lighting)",
+            oninput: (ev) => { state.lighting = ev.target.value; state.edited.lighting = true; }});
+        const sceneLabel = el("label", {}, "Scene", suggesting(sceneInput));
+        const styleLabel = el("label", {class: "regional-boxes-ming-field"}, "Style", suggesting(styleInput));
+        const lightingLabel = el("label", {class: "regional-boxes-ming-field"}, "Lighting", suggesting(lightingInput));
         const sceneRow = el("div", {class: "regional-boxes-scene"},
-            el("label", {}, "Scene", suggesting(sceneInput)), el("label", {}, "Additional prompt", suggesting(extraInput), extraLora));
+            sceneLabel, styleLabel, lightingLabel, el("label", {}, "Additional prompt", suggesting(extraInput), extraLora));
 
         const frame = el("div", {class: "regional-boxes-frame", title: "Drag to draw a box. The selected box: drag its tag to move it "
             + "and its handles to resize it (Shift keeps its shape, Alt does not snap); the arrow keys move it, Delete removes it, "
@@ -1907,6 +2165,18 @@
         function rescale() {
             const ta = prompt();
             const [w, h] = size();
+            if (format() === FORMATS.ming) {
+                // Ming-Image's boxes are shares of the picture: only the aspect ratio follows the new size, when the panel
+                // wrote or read the layers
+                if (!ta || !state.written || (state.written[0] === w && state.written[1] === h)) return;
+                const next = rescaleMing(ta.value, w, h);
+                state.written = [w, h];
+                if (next) {
+                    state.note = `The layers' aspect_ratio now says ${mingAspect(w, h)}.`;
+                    setValue(ta, next);
+                }
+                return;
+            }
             if (format() !== FORMATS.moss || !ta || !state.written || (state.written[0] === w && state.written[1] === h)) return;
             const next = rescaleMoss(ta.value, state.elements, state.written, [w, h]);
             if (!next) return;
@@ -1928,13 +2198,14 @@
                     + (format() === FORMATS.moss ? ", or install the MOSS-Image extension (0.1.8 or newer), which puts them back." : "."));
             }
             const ta = prompt();
-            if (ta && (format() === FORMATS.coords || format() === FORMATS.moss) && layoutStripped(ta.value)) {
+            if (ta && [FORMATS.coords, FORMATS.moss, FORMATS.ming].includes(format()) && layoutStripped(ta.value)) {
                 lines.push("⚠ The layout in the prompt lost its { }: click Read from prompt, then Write to prompt, to put them back.");
             }
             if (format() === FORMATS.marks) lines.push(marksWarning());
             // PAN 2 and Dynamic Prompts: the PAN 2 extension uses the description as written, so nothing to warn about
             if (format() === FORMATS.pan2) lines.push(...pan2.warnings());
             lines.push(mossWarning());
+            lines.push(mingWarning());
             const text = lines.filter(Boolean).join("\n");
             warning.textContent = text;
             warning.style.display = text ? "" : "none";
@@ -1968,6 +2239,22 @@
             }
             if (!text && state.note && format() === FORMATS.moss && ta && parseMoss(ta.value)) text = `✓ ${state.note}`;
             return text;
+        }
+
+        // Ming-Image's boxes do not depend on the size, but its aspect_ratio names one: say so when it is another. With
+        // Dynamic Prompts on there is nothing to warn about: the Ming-Image extension, the only way to run the model in
+        // Forge, puts the { } back
+        function mingWarning() {
+            if (format() !== FORMATS.ming) return "";
+            if (state.alert) return state.alert;
+            const ta = prompt();
+            if (!ta || !parseMing(ta.value)) return "";
+            const [w, h] = size();
+            const aspect = mingWrittenAspect(ta.value);
+            if (aspect !== null && aspect !== mingAspect(w, h)) {
+                return `⚠ The layers' aspect_ratio says "${aspect}", and the picture is ${w}x${h}: click Write to prompt so it says "${mingAspect(w, h)}".`;
+            }
+            return state.note ? `✓ ${state.note}` : "";
         }
 
         function syncData() {
@@ -2050,21 +2337,23 @@
             const fmt = format();
             resolved.textContent = state.format !== FORMATS.auto ? ""
                 : fmt === FORMATS.coords ? "→ FLUX 3: coordinates" : fmt === FORMATS.marks ? "→ Qwen-Image 2.1: marks"
-                    : fmt === FORMATS.moss ? "→ MOSS-Image: layout JSON" : fmt === FORMATS.pan2 ? "→ PAN 2: timeline" : "→ this model reads no boxes";
+                    : fmt === FORMATS.moss ? "→ MOSS-Image: layout JSON" : fmt === FORMATS.ming ? "→ Ming-Image: layers JSON" : fmt === FORMATS.pan2 ? "→ PAN 2: timeline" : "→ this model reads no boxes";
             const timeline = fmt === FORMATS.pan2;
             drawLabel.style.display = fmt === FORMATS.marks ? "" : "none";
             mossOptions.style.display = fmt === FORMATS.moss ? "" : "none";
-            sceneRow.style.display = fmt === FORMATS.moss ? "" : "none";
+            sceneRow.style.display = fmt === FORMATS.moss || fmt === FORMATS.ming ? "" : "none";
+            sceneLabel.style.display = fmt === FORMATS.moss ? "" : "none";
+            for (const node of [styleLabel, lightingLabel]) node.style.display = fmt === FORMATS.ming ? "" : "none";
             // PAN 2 places nothing in the picture: its timeline takes the place of the frame and the boxes
             for (const node of [frame, list]) node.style.display = timeline ? "none" : "";
             for (const node of [lastLabel, hideLabel, guideLabel, undoButton, redoButton]) node.style.display = timeline ? "none" : "";
             pan2.node.style.display = timeline ? "" : "none";
             showOpacity();
-            readButton.style.display = fmt === FORMATS.coords || fmt === FORMATS.moss || timeline ? "" : "none";
+            readButton.style.display = fmt === FORMATS.coords || fmt === FORMATS.moss || fmt === FORMATS.ming || timeline ? "" : "none";
             writeButton.disabled = fmt === FORMATS.none;
             const armed = state.armed && state.elements[state.armed.i];
             if (fmt === FORMATS.none) {
-                hint.textContent = "Regional Boxes works with FLUX 3 Image Klein, Qwen-Image 2.1, MOSS-Image and PAN 2: load one of them, or pick its format above.";
+                hint.textContent = "Regional Boxes works with FLUX 3 Image Klein, Qwen-Image 2.1, MOSS-Image, Ming-Image and PAN 2: load one of them, or pick its format above.";
             } else if (timeline) {
                 hint.textContent = "Describe the look and the first frame, add who or what moves under Subjects, then build the clip on the timeline: "
                     + "split it into events and drag the lines between them, pick the camera moves, and drag on a subject's lane to add what it does. "
@@ -2074,6 +2363,10 @@
             } else if (!armed && fmt === FORMATS.moss) {
                 hint.textContent = "Describe the whole picture in Scene (or as the prompt), then drag on the frame to place each thing or text. "
                     + "Write to prompt turns it all into a MOSS-Image layout for the current Width and Height, with the Additional prompt after it.";
+            } else if (!armed && fmt === FORMATS.ming) {
+                hint.textContent = "Describe the whole picture in Style (or as the prompt) and its light, then drag on the frame to place each layer, "
+                    + "from the background up: the first box is the bottom layer, the last one is on top (▲ ▼ change the order). "
+                    + "Write to prompt turns it all into Ming-Image's layers for the current Width and Height, with the Additional prompt after it.";
             } else if (!armed && fmt === FORMATS.marks) {
                 hint.textContent = "Drag over the input picture to draw a box, and say what to do inside it. Write to prompt adds one note per box.";
             } else if (!armed) {
@@ -2087,18 +2380,18 @@
 
         function renderBoxes() {
             const fmt = format();
-            const marks = fmt === FORMATS.marks, moss = fmt === FORMATS.moss;
+            const marks = fmt === FORMATS.marks, moss = fmt === FORMATS.moss, ming = fmt === FORMATS.ming;
             layer.replaceChildren();
             state.elements.forEach((e, i) => {
                 // the type is shown on where the box goes, or where it is in the reference when it is removed
                 const typedOn = !moss && (e.kind === KINDS.remove || !e.tgt) ? "src" : "tgt";
                 for (const which of ["src", "tgt"]) {
                     const b = e[which];
-                    const hidden = marks || moss ? which === "src"
+                    const hidden = marks || moss || ming ? which === "src"
                         : (which === "tgt" && e.kind === KINDS.remove) || (which === "src" && (e.kind === KINDS.place || e.kind === KINDS.add));
                     if (!b || hidden) continue;
                     const [t, l, bo, r] = normBox(b);
-                    const label = marks ? colorName(e) : moss ? mossTag(e, i) : which === "src" ? `${e.id} (from)` : e.id;
+                    const label = marks ? colorName(e) : moss ? mossTag(e, i) : ming ? mingTag(e, i) : which === "src" ? `${e.id} (from)` : e.id;
                     // the name tag moves the box and the handles of the selected box (corners and sides) resize it; the
                     // rest of the box stays free, so a box can be drawn inside another
                     const tag = el("span", {class: "regional-boxes-tag", title: "Drag to move the box",
@@ -2113,7 +2406,7 @@
                             handle.style.borderColor = colorOf(e);
                             box.append(handle);
                         }
-                        if (which === typedOn && !marks) box.append(boxType(e, i, moss));
+                        if (which === typedOn && !marks && !ming) box.append(boxType(e, i, moss));
                     }
                     layer.append(box);
                 }
@@ -2160,6 +2453,10 @@
                 swatch.style.background = colorOf(e);
                 if (fmt === FORMATS.moss) {
                     list.append(mossRow(e, i, swatch, actions));
+                    return;
+                }
+                if (fmt === FORMATS.ming) {
+                    list.append(mingRow(e, i, swatch, actions));
                     return;
                 }
                 if (marks) {
@@ -2279,6 +2576,123 @@
             return el("div", {class: "regional-boxes-coords", title: `On ${w}x${h}: y from ${-cy} to ${h - cy}, x from ${-cx} to ${w - cx}`},
                 ...names.flatMap((name, k) => [el("span", {}, name), inputs[k]]),
                 el("span", {class: "regional-boxes-coords-size"}, `px from the center, ${w}x${h}`), ...centerButtons(e));
+        }
+
+        // a Ming-Image layer: its place in the stack (first = background), what it shows, how it sits among the others and
+        // its colors; the box as the layers write it on a line of its own
+        function mingRow(e, i, swatch, actions) {
+            const row = el("div", {class: `regional-boxes-row regional-boxes-ming-row${i === state.selected ? " selected" : ""}${isMingComplete(e) ? "" : " incomplete"}`});
+            const touch = () => row.classList.toggle("incomplete", !isMingComplete(e));
+            const last = state.elements.length - 1;
+            const back = el("button", {class: "secondary gradio-button regional-boxes-order", title: "One layer back, toward the background",
+                disabled: i === 0, onclick: () => moveLayer(i, -1)}, "▲");
+            const forward = el("button", {class: "secondary gradio-button regional-boxes-order", title: "One layer forward, toward the top",
+                disabled: i === last, onclick: () => moveLayer(i, 1)}, "▼");
+            const desc = el("textarea", {class: "regional-boxes-desc regional-boxes-ac", rows: "1",
+                placeholder: i === 0 ? "The bottom layer: the background, e.g. cream paper with a soft grain filling the canvas..."
+                    : "What this layer shows: a person, an object, a panel, a text block (its exact words in quotes)...",
+                title: "The layer's description: Ming-Image renders quoted words exactly",
+                oninput: (ev) => { e.desc = ev.target.value; touch(); renderBoxes(); }});
+            desc.value = e.desc || "";
+            const relation = el("input", {type: "text", class: "regional-boxes-relation regional-boxes-ac", value: e.relation || "",
+                placeholder: "Relation, optional: above the background, left of layer 3, overlaps the card...",
+                title: "How the layer sits among the others: ownership, alignment, containment, stacking, occlusion (hierarchy_and_relation)",
+                oninput: (ev) => { e.relation = ev.target.value; }});
+            row.append(swatch, el("span", {class: "regional-boxes-number", title: i === 0 ? "The bottom layer" : i === last ? "The top layer" : "Layer"}, String(i + 1)),
+                back, forward, suggesting(desc), suggesting(relation),
+                el("button", {class: "secondary gradio-button", title: "Draw the box again", onclick: () => arm(i, "tgt")}, "Redraw"),
+                ...actions, mingColorsEditor(e));
+            if (e.tgt) row.append(mingCoordsRow(e));
+            return row;
+        }
+
+        // the layer one place back (-1) or forward (+1) in the stack; the selection follows it
+        function moveLayer(i, step) {
+            const j = i + step;
+            if (j < 0 || j >= state.elements.length) return;
+            remember();
+            const [moved] = state.elements.splice(i, 1);
+            state.elements.splice(j, 0, moved);
+            if (state.selected === i) state.selected = j;
+            else if (state.selected === j) state.selected = i;
+            render();
+        }
+
+        // the layer's colors (color_specs): a swatch per color to change it, ✕ to drop it, + to add one, a picker from the
+        // screen where the browser has one, and the list as text, to paste a palette
+        function mingColorsEditor(e) {
+            const node = el("div", {class: "regional-boxes-colors", title: "The layer's main colors, as hex (color_specs)"});
+            const text = el("input", {type: "text", class: "regional-boxes-color-list", placeholder: "#A9C7D2, #D8E4DE...",
+                title: "The colors as text: paste a palette, separated by commas or spaces",
+                onchange: (ev) => {
+                    e.colors = parseColorList(ev.target.value);
+                    show();
+                }});
+            const chips = el("span", {class: "regional-boxes-color-chips"});
+            // the fields typed or picked in were remembered for undo by their input events (see remember); a click on ✕ or
+            // on the screen picker has none
+            function set(colors, click = false) {
+                if (click) remember();
+                e.colors = mingColors(colors);
+                show();
+            }
+            function show() {
+                e.colors = mingColors(e.colors);
+                text.value = e.colors.join(", ");
+                chips.replaceChildren(...e.colors.map((c, k) => {
+                    const hex = mingHex(c);
+                    const picker = el("input", {type: "color", value: (hex || "#000000").toLowerCase(), title: c,
+                        onchange: (ev) => set(e.colors.map((o, n) => (n === k ? ev.target.value : o)))});
+                    const drop = el("button", {class: "regional-boxes-color-drop", title: `Remove ${c}`,
+                        onclick: (ev) => { ev.preventDefault(); set(e.colors.filter((o, n) => n !== k), true); }}, "✕");
+                    return el("span", {class: `regional-boxes-color-chip${hex ? "" : " named"}`}, hex ? picker : el("span", {}, c), drop);
+                }));
+            }
+            const add = el("input", {type: "color", class: "regional-boxes-color-add", value: "#808080",
+                title: "Add a color", onchange: (ev) => set([...e.colors, ev.target.value])});
+            const parts = [el("span", {class: "regional-boxes-colors-label"}, "Colors"), chips,
+                el("label", {class: "regional-boxes-color-new", title: "Add a color"}, "+", add)];
+            if (typeof window.EyeDropper === "function") {
+                parts.push(el("button", {class: "secondary gradio-button regional-boxes-eyedropper",
+                    title: "Pick a color from the screen (the picture behind the boxes, a reference...)",
+                    onclick: async (ev) => {
+                        ev.preventDefault();
+                        try {
+                            const picked = await new window.EyeDropper().open();
+                            if (picked && picked.sRGBHex) set([...e.colors, picked.sRGBHex], true);
+                        } catch (err) {
+                            // Esc: nothing picked
+                        }
+                    }}, "⌖"));
+            }
+            parts.push(text);
+            node.append(...parts);
+            show();
+            return node;
+        }
+
+        // the box as the layers write it, its center and size as shares of the picture; typing a value moves it
+        function mingCoordsRow(e) {
+            const names = ["cx", "cy", "w", "h"];
+            const titles = {cx: "center, across the picture", cy: "center, down the picture", w: "width", h: "height"};
+            const inputs = names.map((name) => el("input", {type: "text", inputmode: "decimal", class: "regional-boxes-coord",
+                title: `${titles[name]}, from 0 to 1`,
+                onchange: () => {
+                    const box = parseMingCoords(names.map((n, k) => `${n}: ${inputs[k].value}`).join(", "));
+                    if (box) {
+                        e.tgt = box;
+                        renderBoxes();
+                    }
+                    show();
+                }}));
+            function show() {
+                const found = /cx: (\S+), cy: (\S+), w: (\S+), h: (\S+)/.exec(mingCoords(e.tgt));
+                names.forEach((n, k) => { inputs[k].value = found[k + 1]; });
+            }
+            show();
+            return el("div", {class: "regional-boxes-coords", title: "The box's center and size, as shares of the picture (any size)"},
+                ...names.flatMap((name, k) => [el("span", {}, name), inputs[k]]),
+                el("span", {class: "regional-boxes-coords-size"}, "shares of the picture"), ...centerButtons(e));
         }
 
         function render() {
@@ -2512,6 +2926,25 @@
                 state.note = "";
                 syncFields(true);
                 checkSize();
+            } else if (fmt === FORMATS.ming) {
+                const current = parseMing(ta.value);
+                const style = (!current && splitTags(ta.value).text) || state.style.trim() || (current ? mingCanvas(ta.value).style : "");
+                // through checkSize, which the click on the panel runs right after and would otherwise clear it
+                if (state.elements.some(isMingComplete) && !style) {
+                    state.alert = "⚠ Describe the whole picture in Style first: it becomes the layers' image_style.";
+                    checkSize();
+                    return;
+                }
+                state.alert = "";
+                const [w, h] = size();
+                // without layers in the prompt, the fields are what still remembers the light and what followed them
+                const extra = state.edited.extra || !current ? state.extra : undefined;
+                const lighting = state.edited.lighting || !current ? state.lighting : undefined;
+                setValue(ta, writeMing(ta.value, state.elements, w, h, {style: state.style, lighting, extra}));
+                state.written = parseMing(ta.value) ? [w, h] : null;
+                state.note = "";
+                syncFields(true);
+                checkSize();
             }
             syncData();
         }
@@ -2520,11 +2953,20 @@
         // typed into since, so a LoRA added from Forge's tab or a caption changed by hand shows up in the panel
         function syncFields(force) {
             const ta = prompt();
+            if (format() === FORMATS.ming) {
+                if (!ta || !parseMing(ta.value)) return;
+                const canvas = mingCanvas(ta.value);
+                if (force || !state.edited.style) state.style = styleInput.value = canvas.style;
+                if (force || !state.edited.lighting) state.lighting = lightingInput.value = canvas.lighting;
+                if (force || !state.edited.extra) state.extra = extraInput.value = mingExtra(ta.value);
+                if (force) state.edited = {caption: false, extra: false, style: false, lighting: false};
+                return;
+            }
             const current = ta && parseMoss(ta.value);
             if (!current) return;
             if (force || !state.edited.caption) state.caption = sceneInput.value = mossCaption(ta.value);
             if (force || !state.edited.extra) state.extra = extraInput.value = mossExtra(ta.value);
-            if (force) state.edited = {caption: false, extra: false};
+            if (force) state.edited = {caption: false, extra: false, style: false, lighting: false};
         }
 
         function read() {
@@ -2543,6 +2985,12 @@
                 state.meta = metaInput.value = layout ? layout.meta : "";
                 state.canvas = canvasSelect.value = layout ? layout.canvas : "single";
                 state.written = layout ? [w, h] : null;
+                syncFields(true);
+                state.note = "";
+            } else if (format() === FORMATS.ming) {
+                const layers = readMing(ta.value);
+                state.elements = layers ? layers.elements : [];
+                state.written = layers ? size() : null;
                 syncFields(true);
                 state.note = "";
             } else {
@@ -2884,7 +3332,7 @@
             } else {
                 state.counter += 1;
                 state.elements.push({id: `obj_${state.counter}`, desc: "", kind: tab === "img2img" ? KINDS.add : KINDS.place,
-                    tgt: box, src: null, ref: 0, color: nextColor(), label: "object", text: ""});
+                    tgt: box, src: null, ref: 0, color: nextColor(), label: "object", text: "", relation: "", colors: []});
                 state.selected = state.elements.length - 1;
             }
             render();
@@ -2902,7 +3350,7 @@
         });
         prompt()?.addEventListener("input", () => {
             state.alert = "";
-            if (format() === FORMATS.moss) syncFields(false);
+            if (format() === FORMATS.moss || format() === FORMATS.ming) syncFields(false);
             if (format() === FORMATS.pan2) pan2.forgetNote();
             checkSize();
         });

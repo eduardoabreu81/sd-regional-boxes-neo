@@ -8,14 +8,14 @@
 
 [![Forge Neo](https://img.shields.io/badge/Forge-Neo-blue)](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo)
 [![Gradio](https://img.shields.io/badge/Gradio-4.40.0-orange)](https://gradio.app/)
-[![Version](https://img.shields.io/badge/Version-0.5.0-brightgreen)](https://github.com/eduardoabreu81/sd-regional-boxes-neo)
+[![Version](https://img.shields.io/badge/Version-0.6.0-brightgreen)](https://github.com/eduardoabreu81/sd-regional-boxes-neo)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-green.svg)](LICENSE)
 
 > **Extension for [Stable Diffusion WebUI Forge - Neo](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo)**
 
 </div>
 
-Draw boxes with the mouse, or a finger on a touch screen, to tell **FLUX 3 Image Klein**, **Qwen-Image 2.1** or **MOSS-Image** where things go - the panel hands them to each model in the format it was trained on: **coordinates in the prompt** for FLUX 3, **boxes drawn on the picture** for Qwen-Image 2.1, a **layout prompt** for MOSS-Image. No coordinates to type, no image editor needed.
+Draw boxes with the mouse, or a finger on a touch screen, to tell **FLUX 3 Image Klein**, **Qwen-Image 2.1**, **MOSS-Image** or **Ming-Image** where things go - the panel hands them to each model in the format it was trained on: **coordinates in the prompt** for FLUX 3, **boxes drawn on the picture** for Qwen-Image 2.1, a **layout prompt** for MOSS-Image, **Figma-style layers** for Ming-Image. No coordinates to type, no image editor needed.
 
 For the **PAN 2** video model, the panel becomes a **timeline of the clip**: lay out what happens, the camera moves and what each subject does, and it writes PAN 2's structured description for you.
 
@@ -37,6 +37,14 @@ For the **PAN 2** video model, the panel becomes a **timeline of the clip**: lay
 ---
 
 ## 🆕 What's New
+
+### v0.6.0 - Ming-Image Layers
+
+- **Ming-Image format** - for [Ming-Image 0.2 Design](https://github.com/inclusionAI/Ming-Image), the panel writes the whole prompt as its Figma-style layers: `canvas_settings` (aspect ratio, lighting, style) and one layer per box with its description, its relation to the others, its colors and its place; **Auto** picks it with the **ming** preset or a Ming-Image checkpoint
+- **Layers in stacking order** - the first box is the background, the last one is on top; **▲ ▼** move a layer back or forward
+- **Colors per layer** - a swatch for each color to change it, **+** to add one, **⌖** to pick one from the screen (Chrome and Edge), or paste a palette as text
+- **The box as shares of the picture** (`cx, cy, w, h`), so a new Width or Height changes only the aspect ratio the layers name
+- **Read from prompt** loads Ming-Image's own example back, and **Write to prompt** gives it back byte for byte; fields the panel has no box for are kept
 
 ### v0.5.0 - Full Screen, Zoom, Snap and Tags per Box
 
@@ -191,6 +199,18 @@ For the **PAN 2** video model, the panel becomes a **timeline of the clip**: lay
 <p align="center"><img src=".github/images/moss_txt2img.jpg" alt="The MOSS-Image poster made in txt2img: WINTER FOX, a red fox, FORGE NEO" width="300"> <img src=".github/images/moss_img2img.jpg" alt="The same poster in img2img with the same boxes: ARCTIC FOX and a white arctic fox" width="300"></p>
 <p align="center"><sub>txt2img, then the same boxes in img2img with a new title and an arctic fox - 8-step LoRA, RTX 2070</sub></p>
 
+### 🗂️ Figma-Style Layers (Ming-Image)
+
+- Describe the whole picture in **Style** (or as the prompt) and its light in **Lighting**; the aspect ratio comes from **Width** and **Height**
+- Draw a box for each layer, from the background up: the bottom one first (often the whole canvas), the top one last; **▲ ▼** change the order
+- For each layer, say what it shows in its **description** - quote the exact words of any text, as Ming-Image renders quoted words as written - and, optionally, how it sits among the others (**relation**: above the background, left of the title, overlaps the card...)
+- **Colors** - the layer's main colors as hex: change a swatch, **+** to add one, **⌖** to pick one from the screen, or paste a palette in the text field
+- Under each layer, its center and size as shares of the picture (`cx`, `cy`, `w`, `h`, from 0 to 1) - type a number to set it exactly
+- **Write to prompt** turns it all into [Ming-Image's structured prompt](https://github.com/inclusionAI/Ming-Image#text-to-image-prompt-rewriting), indented the way its own example is; **Read from prompt** loads one back - yours, Ming-Image's example, or one written by its prompt rewriter
+- Change the size and only the aspect ratio follows: the boxes are shares of the picture
+- **Additional prompt** holds what goes outside the layers, such as LoRA tags; **+ LoRA** picks them from Forge's Lora tab
+- Needs the [Ming-Image extension](https://github.com/eduardoabreu81/ming-image-forge-neo), which keeps the layers whole with sd-dynamic-prompts on
+
 ### 🎬 Timeline of the Clip (PAN 2)
 
 - PAN 2 does not place things in the picture: it follows a scene through time. The frame gives way to a **timeline** as long as the clip - the **Frames** you set
@@ -252,7 +272,7 @@ FLUX 3 and Qwen-Image 2.1 do not follow each other's format (top right, bottom l
 
 ## 🖱️ How to Use
 
-1. Load FLUX 3 Image Klein, Qwen-Image 2.1 or MOSS-Image, and open **Regional Boxes** in txt2img or img2img - the format follows the loaded model, or pick it yourself
+1. Load FLUX 3 Image Klein, Qwen-Image 2.1, MOSS-Image or Ming-Image, and open **Regional Boxes** in txt2img or img2img - the format follows the loaded model, or pick it yourself
 2. Set **Width** and **Height** first, then drag on the frame to draw a box; in img2img the input picture shows behind it, and in txt2img the last picture you made (turn it off with **Show the last picture behind the boxes**)
 3. Describe each box - what it is (coordinates, layout) or what to do inside it (marks)
 4. Click **Write to prompt**, then **Generate**
@@ -290,6 +310,7 @@ For edits, use img2img with **Denoising strength** 1 and the model's reference o
 - **[FLUX 3 Image Klein](https://huggingface.co/black-forest-labs/flux-3-image-klein)** by Black Forest Labs - the bounding box format, and the mug photo of the examples
 - **[Qwen-Image 2.1](https://huggingface.co/Qwen)** by the Qwen team - edits guided by marks on the picture
 - **[MOSS-Image](https://github.com/OpenMOSS/MOSS-Image)** by OpenMOSS - the layout prompt format
+- **[Ming-Image](https://github.com/inclusionAI/Ming-Image)** by inclusionAI - the Figma-style layers format, and its example prompt used in the tests (MIT License)
 - **[PAN 2](https://huggingface.co/IFM/PAN2)** by the Institute of Foundation Models (IFM), MBZUAI - the structured description and its prompt guide
 - **[BBox Studio](https://github.com/Haoming02/sd-webui-forge-classic/discussions/1625)** - the ideas for undo, side handles, duplicate, keys and guides
 - **[SillySilk's JSON Builder](https://github.com/Haoming02/sd-webui-forge-classic/discussions/1645)** ([Forge-Neo-Silk-Custom](https://github.com/SillySilk/Forge-Neo-Silk-Custom)) - MOSS Regional LoRA, and the ideas for the LoRA picker, the picture strength, the box type on the frame and the selected box in front
