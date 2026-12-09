@@ -767,6 +767,64 @@ const tests = {
         assert.equal(R.resolveFormat("pan2", "moss", ""), "pan2");
         assert.equal(R.resolveFormat("coords", "qwen21", ""), "coords");
     },
+
+    "Ideogram: the boxes become Ideogram's JSON caption, keys in the trained order, boxes on the 0-1000 grid": () => {
+        const els = [
+            {id: "obj_1", kind: "place", label: "object", desc: "An adult woman playing an acoustic guitar", text: "", tgt: [200, 100, 900, 600], colors: []},
+            {id: "obj_2", kind: "place", label: "text", desc: "Bold red sans-serif title", text: "CAFÉ", tgt: [50.4, 300, 150.6, 700], colors: ["d23a2f", "#fff"]},
+            {id: "obj_3", kind: "place", label: "text", desc: "a sign with no words yet", text: "", tgt: [0, 0, 10, 10], colors: []},
+        ];
+        const out = R.writeIdeogram("A woman sings in a sunlit alley <lora:style:0.8>", els, {background: "a sunlit Mediterranean alley"});
+        assert.equal(out, '{"high_level_description":"A woman sings in a sunlit alley","compositional_deconstruction":{"background":"a sunlit Mediterranean alley",'
+            + '"elements":[{"type":"obj","bbox":[200,100,900,600],"desc":"An adult woman playing an acoustic guitar"},'
+            + '{"type":"text","bbox":[50,300,151,700],"text":"CAFÉ","desc":"Bold red sans-serif title","color_palette":["#D23A2F","#FFFFFF"]}]}} <lora:style:0.8>');
+        // back into the panel, then out again: the same prompt
+        const read = R.readIdeogram(out);
+        assert.equal(read.scene, "A woman sings in a sunlit alley");
+        assert.equal(read.background, "a sunlit Mediterranean alley");
+        assert.equal(read.elements.length, 2);
+        assert.equal(read.elements[1].label, "text");
+        assert.equal(R.writeIdeogram(out, read.elements, {}), out);
+        assert.equal(R.ideogramExtra(out), "<lora:style:0.8>");
+    },
+
+    "Ideogram: Magic Prompt's caption (no boxes, a style) is read, drawn on and written back with its style kept": () => {
+        const magic = '{"high_level_description":"A fox in the snow","style_description":{"aesthetics":"calm","lighting":"soft dawn light","photo":"35mm","medium":"photograph"},'
+            + '"compositional_deconstruction":{"background":"a snowy forest","elements":[{"type":"obj","desc":"a red fox sitting"},{"type":"text","text":"WINTER","desc":"white serif title"}]}}';
+        const read = R.readIdeogram(magic);
+        assert.equal(read.elements.length, 2);
+        assert.equal(read.elements[0].tgt, null);
+        assert.equal(R.writeIdeogram(magic, read.elements, {}), magic);
+        read.elements[0].tgt = [400, 300, 900, 700];
+        const placed = JSON.parse(R.writeIdeogram(magic, read.elements, {}));
+        assert.deepEqual(Object.keys(placed), ["high_level_description", "style_description", "compositional_deconstruction"]);
+        assert.deepEqual(placed.style_description, JSON.parse(magic).style_description);
+        assert.deepEqual(placed.compositional_deconstruction.elements[0], {type: "obj", bbox: [400, 300, 900, 700], desc: "a red fox sitting"});
+        assert.equal(placed.compositional_deconstruction.elements[1].bbox, undefined);
+    },
+
+    "Ideogram: a caption that lost its braces is found, other fields are kept, and no boxes turn it back into its scene": () => {
+        const caption = '{"high_level_description":"A poster","compositional_deconstruction":{"background":"white","elements":[{"type":"obj","bbox":[0,0,500,500],"desc":"a cat","extra_field":1}],"note":"kept"},"custom":true}';
+        const read = R.readIdeogram(caption);
+        assert.deepEqual(read.elements[0].keep, {extra_field: 1});
+        const again = JSON.parse(R.writeIdeogram(caption, read.elements, {}));
+        assert.equal(again.compositional_deconstruction.note, "kept");
+        assert.equal(again.custom, true);
+        assert.equal(again.compositional_deconstruction.elements[0].extra_field, 1);
+        assert.ok(R.ideogramParts(stripBraces(caption)).stripped);
+        assert.equal(R.writeIdeogram(caption, [], {}), "A poster");
+        assert.equal(R.parseIdeogram("a plain prompt"), null);
+        assert.equal(R.writeIdeogram("a plain prompt", [], {}), "a plain prompt");
+    },
+
+    "Ideogram: Auto picks it for an Ideogram checkpoint or the ideogram preset": () => {
+        assert.equal(R.resolveFormat("auto", "flux", "ideogram4_int8_convrot.safetensors"), "ideogram");
+        assert.equal(R.resolveFormat("auto", "ideogram", ""), "ideogram");
+        assert.equal(R.resolveFormat("auto", "flux", "Ideogram_4.6_bf16 [abc123]"), "ideogram");
+        assert.equal(R.resolveFormat("ideogram", "moss", "moss_image_sft.safetensors"), "ideogram");
+        assert.equal(R.ideogramTag({label: "text", text: "HELLO", desc: "x"}, 0), "1 HELLO");
+        assert.equal(R.ideogramTag({label: "object", desc: ""}, 1), "2 object");
+    },
 };
 
 let failed = 0;

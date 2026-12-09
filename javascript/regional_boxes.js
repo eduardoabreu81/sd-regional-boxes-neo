@@ -28,7 +28,7 @@
         ref: "ref",           // box edit: from a reference, src_bbox -> tgt_bbox (move, keep, replace)
         remove: "remove",     // box edit: from a reference, src_bbox -> gone
     };
-    const FORMATS = {auto: "auto", coords: "coords", marks: "marks", moss: "moss", ming: "ming", pan2: "pan2", none: "none"};
+    const FORMATS = {auto: "auto", coords: "coords", marks: "marks", moss: "moss", ming: "ming", ideogram: "ideogram", pan2: "pan2", none: "none"};
     // the same names and order as PALETTE in lib_regional_boxes/marks.py: the note names the color the box is drawn in
     const PALETTE = [
         ["red", "#ff0000"], ["blue", "#0050ff"], ["green", "#00b400"], ["yellow", "#ffd400"],
@@ -454,7 +454,7 @@
 
     // whether the prompt holds a layout, of either format, that has lost its braces
     function layoutStripped(prompt) {
-        if (mossParts(prompt).stripped || mingParts(prompt).stripped) return true;
+        if (mossParts(prompt).stripped || mingParts(prompt).stripped || ideogramParts(prompt).stripped) return true;
         const span = findLayoutSpan(prompt);
         if (!span) return false;
         try {
@@ -793,6 +793,157 @@
         const m = re.exec(prompt);
         if (!m || JSON.parse(`"${m[2]}"`) !== now) return null;
         return prompt.slice(0, m.index) + m[1] + JSON.stringify(next) + prompt.slice(m.index + m[0].length);
+    }
+
+    // ---- JSON caption (Ideogram 4 and 4.6 dev) ----
+    // The whole prompt becomes Ideogram's JSON caption, the structured prompt both models were trained on
+    // (ideogram-oss/ideogram4 docs/prompting.md and its caption verifier):
+    //   {"high_level_description", "style_description": {...},
+    //    "compositional_deconstruction": {"background", "elements": [{"type": "obj" | "text", "bbox": [ymin, xmin, ymax, xmax],
+    //     "text" (text boxes: the exact words), "desc", "color_palette": ["#RRGGBB", ...]}]}}
+    // The boxes are on the 0-1000 grid the panel uses, in the same order, so they do not depend on the picture's size.
+    // Keys in the trained order, minified, as the training captions were written; an element with no box yet (Magic
+    // Prompt writes none) is written without bbox, which the model also reads. style_description and any other field
+    // the panel does not edit are kept as read. Forge's tags stay out of the JSON, after it.
+
+    const IDEOGRAM_LABELS = ["object", "text"];
+    const IDEOGRAM_ROOT_KEYS = ["high_level_description", "style_description", "compositional_deconstruction"];
+    const IDEOGRAM_COMPOSITION_KEYS = ["background", "elements"];
+    // the fields of an element the panel edits; any other one is kept as it was read and written back
+    const IDEOGRAM_ELEMENT_KEYS = ["type", "bbox", "text", "desc", "color_palette"];
+    // Ideogram's verifier takes at most 5 colors per element
+    const IDEOGRAM_ELEMENT_COLORS = 5;
+
+    function ideogramType(el) {
+        return el.label === "text" ? "text" : "obj";
+    }
+
+    // 0-1000 grid [top, left, bottom, right] -> Ideogram's [ymin, xmin, ymax, xmax], whole numbers on the same grid
+    function ideogramBox(box) {
+        const [t, l, b, r] = exactBox(box);
+        return [Math.round(t), Math.round(l), Math.round(b), Math.round(r)];
+    }
+
+    // a box read from a caption, or null when it is not four numbers making a box
+    function parseIdeogramBox(value) {
+        if (!Array.isArray(value) || value.length !== 4 || !value.every((v) => Number.isFinite(Number(v)))) return null;
+        const box = exactBox(value.map(Number));
+        return box[2] > box[0] && box[3] > box[1] ? box : null;
+    }
+
+    // a text box needs its exact words; every element needs a description that is not only a LoRA tag
+    function isIdeogramComplete(el) {
+        if (!splitTags(el.desc).text) return false;
+        return ideogramType(el) !== "text" || !!String(el.text || "").trim();
+    }
+
+    // the box's tag on the frame: its number and what it holds (a text box's words, else its description)
+    function ideogramTag(el, i) {
+        const words = String((ideogramType(el) === "text" && String(el.text || "").trim()) || splitTags(el.desc).text).replace(/\s+/g, " ").trim();
+        const shown = words.length > 24 ? `${words.slice(0, 23).trimEnd()}…` : words;
+        return `${i + 1} ${shown || IDEOGRAM_LABELS[ideogramType(el) === "text" ? 1 : 0]}`;
+    }
+
+    function ideogramElement(el) {
+        const type = ideogramType(el);
+        const item = {type};
+        if (el.tgt) item.bbox = ideogramBox(el.tgt);
+        if (type === "text") item.text = String(el.text || "");
+        item.desc = String(el.desc).trim();
+        const colors = mingColors(el.colors);
+        if (colors.length) item.color_palette = colors;
+        for (const [k, v] of Object.entries(el.keep || {})) if (!IDEOGRAM_ELEMENT_KEYS.includes(k)) item[k] = v;
+        return item;
+    }
+
+    function isIdeogram(o) {
+        if (!o || typeof o !== "object" || Array.isArray(o)) return false;
+        const cd = o.compositional_deconstruction;
+        return !!cd && typeof cd === "object" && !Array.isArray(cd) && (cd.elements === undefined || Array.isArray(cd.elements));
+    }
+
+    // the prompt split into its caption (null when it holds none), the words after it and Forge's tags; intact, or with the
+    // braces sd-dynamic-prompts strips
+    function ideogramParts(prompt) {
+        const {text, tags} = splitOuterTags(prompt);
+        const outer = tags.filter((t, i) => tags.indexOf(t) === i);
+        const parts = (layout, end, stripped) => ({layout, stripped,
+            tags: layout ? outer.filter((t) => !text.slice(0, end).includes(t)) : splitTags(prompt).tags,
+            rest: layout ? text.slice(end).replace(/^[\s,]+|[\s,]+$/g, "").replace(/\s*,[\s,]*/g, ", ") : ""});
+        if (text.startsWith("{")) {
+            const end = objectEnd(text);
+            try {
+                const o = end > 0 ? JSON.parse(text.slice(0, end)) : null;
+                if (isIdeogram(o)) return parts(o, end, false);
+            } catch (e) {
+                // not JSON: a plain prompt
+            }
+        } else if (/^"(high_level_description|style_description|compositional_deconstruction)"\s*:/.test(text)) {
+            const found = readStripped(text, IDEOGRAM_ROOT_KEYS);
+            if (found && isIdeogram(found.layout)) return parts(found.layout, found.end, true);
+        }
+        return parts(null, 0, false);
+    }
+
+    function parseIdeogram(prompt) {
+        return ideogramParts(prompt).layout;
+    }
+
+    // the caption's scene and background; for a plain prompt, the prompt as the scene
+    function ideogramFields(prompt) {
+        const current = parseIdeogram(prompt);
+        if (!current) return {scene: splitTags(prompt).text, background: ""};
+        return {scene: String(current.high_level_description || "").trim(),
+            background: String(current.compositional_deconstruction.background || "").trim()};
+    }
+
+    // what follows the caption in the prompt: the words after it, then Forge's tags (the panel's Additional prompt)
+    function ideogramExtra(prompt) {
+        const parts = ideogramParts(prompt);
+        return [parts.rest, parts.tags.join(" ")].filter(Boolean).join(" ");
+    }
+
+    // the prompt with the boxes as Ideogram's caption; without boxes, a caption turns back into its scene.
+    // options.scene and options.background are the panel's fields (a plain prompt typed in place of the caption is the
+    // scene); options.extra, when given, replaces what follows the caption (a Forge tag the prompt has and it lacks is kept)
+    function writeIdeogram(prompt, elements, options) {
+        const o = options || {};
+        const parts = ideogramParts(prompt);
+        const current = parts.layout;
+        const before = current ? ideogramFields(prompt) : {scene: "", background: ""};
+        const scene = (!current && splitTags(prompt).text) || String(o.scene || "").trim() || before.scene;
+        const background = typeof o.background === "string" ? o.background.trim() : before.background;
+        if (typeof o.extra === "string") {
+            const extra = o.extra.trim();
+            Object.assign(parts, {rest: extra, tags: parts.tags.filter((tag) => !extra.includes(tag))});
+        }
+        const items = elements.filter(isIdeogramComplete).map(ideogramElement);
+        if (!items.length) return current ? joinMoss(scene, parts) : prompt;
+        const root = {};
+        if (scene) root.high_level_description = scene;
+        if (current && current.style_description !== undefined) root.style_description = current.style_description;
+        const composition = {background, elements: items};
+        const cd = (current && current.compositional_deconstruction) || {};
+        for (const [k, v] of Object.entries(cd)) if (!IDEOGRAM_COMPOSITION_KEYS.includes(k)) composition[k] = v;
+        root.compositional_deconstruction = composition;
+        for (const [k, v] of Object.entries(current || {})) if (!IDEOGRAM_ROOT_KEYS.includes(k)) root[k] = v;
+        return joinMoss(JSON.stringify(root), parts);
+    }
+
+    // the panel's elements and fields from the caption in the prompt; null when there is none. An element without a box
+    // (as Magic Prompt writes them) comes in without one, to be drawn
+    function readIdeogram(prompt) {
+        const layout = parseIdeogram(prompt);
+        if (!layout) return null;
+        const list = Array.isArray(layout.compositional_deconstruction.elements) ? layout.compositional_deconstruction.elements : [];
+        const elements = list.filter((o) => o && typeof o === "object" && !Array.isArray(o)).map((o, i) => {
+            const keep = Object.fromEntries(Object.entries(o).filter(([k]) => !IDEOGRAM_ELEMENT_KEYS.includes(k)));
+            return {id: `obj_${i + 1}`, kind: KINDS.place, label: o.type === "text" ? "text" : "object",
+                desc: String(o.desc || ""), text: o.text === undefined ? "" : String(o.text), colors: mingColors(o.color_palette),
+                ...(Object.keys(keep).length ? {keep} : {}), tgt: parseIdeogramBox(o.bbox), src: null, ref: 0,
+                color: i % PALETTE.length, relation: ""};
+        });
+        return {elements, ...ideogramFields(prompt)};
     }
 
     // ---- LoRAs from Forge's own cards ----
@@ -1241,16 +1392,17 @@
         return joinMoss(buildPan2(model), parts);
     }
 
-    // Auto: coordinates for FLUX 3, marks for Qwen-Image 2.1, layout JSON for MOSS-Image, layers for Ming-Image, a
-    // world-state caption for PAN 2,
+    // Auto: coordinates for FLUX 3, marks for Qwen-Image 2.1, layout JSON for MOSS-Image, layers for Ming-Image, a JSON
+    // caption for Ideogram 4 and 4.6, a world-state caption for PAN 2,
     // nothing for the other models
     function resolveFormat(choice, preset, checkpoint) {
-        if ([FORMATS.coords, FORMATS.marks, FORMATS.moss, FORMATS.ming, FORMATS.pan2].includes(choice)) return choice;
+        if ([FORMATS.coords, FORMATS.marks, FORMATS.moss, FORMATS.ming, FORMATS.ideogram, FORMATS.pan2].includes(choice)) return choice;
         const loaded = `${preset || ""} ${checkpoint || ""}`;
         if (preset === "pan2" || /(?<![a-z])pan[\s_.-]?2(?!\d)/i.test(checkpoint || "")) return FORMATS.pan2;
         if (/flux[-_.]?3/i.test(loaded)) return FORMATS.coords;
         if (preset === "qwen21" || /qwen[\s_.-]*(image)?[\s_.-]*2[\s_.]?1/i.test(checkpoint || "")) return FORMATS.marks;
         if (preset === "moss" || /moss/i.test(checkpoint || "")) return FORMATS.moss;
+        if (preset === "ideogram" || preset === "ideogram4" || /ideogram/i.test(checkpoint || "")) return FORMATS.ideogram;
         // "ming" as a word of its own: not the one in "streaming" or "warming"
         if (preset === "ming" || /(?<![a-z])ming(?![a-z])/i.test(checkpoint || "")) return FORMATS.ming;
         return FORMATS.none;
@@ -1260,7 +1412,9 @@
         buildNotes, writeNotes, marksPayload, marksOf, MOSS_LABELS, MOSS_CANVASES, mossBox, gridBox, isMossComplete, mossTag, parseMoss,
         mossParts, mossExtra, layoutStripped, mossCaption, parseMeta, mossTags, writeMoss, readMoss, mossOutOfBounds, rescaleMoss,
         mingAspect, mingCoords, parseMingCoords, mingHex, mingColors, parseColorList, isMingComplete, mingTag, mingLayer,
-        mingStringify, mingParts, parseMing, mingCanvas, mingExtra, writeMing, readMing, mingWrittenAspect, rescaleMing, moveBox, resizeBox, centerBox, resizeByTarget, createHistory, GUIDES,
+        mingStringify, mingParts, parseMing, mingCanvas, mingExtra, writeMing, readMing, mingWrittenAspect, rescaleMing,
+        IDEOGRAM_LABELS, IDEOGRAM_ELEMENT_COLORS, ideogramBox, parseIdeogramBox, isIdeogramComplete, ideogramTag, ideogramElement, ideogramParts,
+        parseIdeogram, ideogramFields, ideogramExtra, writeIdeogram, readIdeogram, moveBox, resizeBox, centerBox, resizeByTarget, createHistory, GUIDES,
         snapTargets, snapMove, snapPoint, clampView, zoomView,
         cardPrompt, hasNetwork, toggleNetwork,
         PAN2_CAMERA, pan2Id, pan2Duration, pan2Range, parsePan2Range, newPan2, pan2Object, buildPan2, parsePan2, pan2Parts, pan2Extra, readPan2,
@@ -1275,7 +1429,8 @@
 
     const LABELS = {place: "place", add: "add new", ref: "from reference", remove: "remove"};
     const FORMAT_LABELS = {auto: "Auto (by the loaded model)", coords: "FLUX 3 Image Klein (coordinates in the prompt)", marks: "Qwen-Image 2.1 (marks on the picture)",
-        moss: "MOSS-Image (layout JSON in the prompt)", ming: "Ming-Image (layers JSON in the prompt)", pan2: "PAN 2 (timeline of the clip in the prompt)"};
+        moss: "MOSS-Image (layout JSON in the prompt)", ming: "Ming-Image (layers JSON in the prompt)",
+        ideogram: "Ideogram 4 / 4.6 (JSON caption in the prompt)", pan2: "PAN 2 (timeline of the clip in the prompt)"};
 
     function el(tag, attrs, ...children) {
         const node = document.createElement(tag);
@@ -1480,6 +1635,18 @@
         }
         return "Add a LoRA to this box's description. Forge applies it to the whole picture; with the MOSS-Image extension 0.1.8 or "
             + "newer it acts only inside this box";
+    }
+
+    // the same for an Ideogram element: the Ideogram extension's "[Ideogram] Regional LoRA" keeps the LoRA in the box
+    function ideogramLoraTitle() {
+        const setting = forgeOpts().ideogram_regional_lora;
+        if (setting === true) return "Add a LoRA to this element's description: it acts only inside its box";
+        if (setting === false) {
+            return "Add a LoRA to this element's description. Regional LoRA is turned off in Settings → Extensions → Ideogram, "
+                + "so Forge applies it to the whole picture";
+        }
+        return "Add a LoRA to this element's description. Forge applies it to the whole picture; with the Ideogram extension it "
+            + "acts only inside this box";
     }
 
     // ---- the PAN 2 editor: the description's fields, its subjects and a timeline of events, camera moves and actions ----
@@ -2004,8 +2171,8 @@
         // guides: the composition guides over the frame (a key of GUIDES), remembered by the browser
         // snap: the boxes snap to the lines while drawn, moved or resized (Alt leaves them free), remembered by the browser
         const state = {elements: [], selected: -1, armed: null, counter: 0, format: FORMATS.auto, draw: true,
-            meta: "", canvas: "single", written: null, note: "", alert: "", caption: "", extra: "", style: "", lighting: "",
-            edited: {caption: false, extra: false, style: false, lighting: false}, last: true, hidden: false, which: "tgt", guides: savedGuides(), snap: savedSnap()};
+            meta: "", canvas: "single", written: null, note: "", alert: "", caption: "", extra: "", style: "", lighting: "", background: "",
+            edited: {caption: false, extra: false, style: false, lighting: false, background: false}, last: true, hidden: false, which: "tgt", guides: savedGuides(), snap: savedSnap()};
         let listedSize = "";
         const history = createHistory();
 
@@ -2084,11 +2251,17 @@
             placeholder: "Soft diffuse daylight from the left, warm and even...",
             title: "The light over the whole picture (canvas_settings.ambient_lighting)",
             oninput: (ev) => { state.lighting = ev.target.value; state.edited.lighting = true; }});
+        // Ideogram's background: the scene shell behind the boxes (compositional_deconstruction.background)
+        const backgroundInput = el("textarea", {class: "regional-boxes-scene-text regional-boxes-ac", rows: "2",
+            placeholder: "What fills the picture behind the boxes: a white paper background, a sunlit street with stone walls...",
+            title: "The background of the whole picture, behind the boxes (compositional_deconstruction.background)",
+            oninput: (ev) => { state.background = ev.target.value; state.edited.background = true; state.alert = ""; checkSize(); }});
         const sceneLabel = el("label", {}, "Scene", suggesting(sceneInput));
+        const backgroundLabel = el("label", {class: "regional-boxes-ming-field"}, "Background", suggesting(backgroundInput));
         const styleLabel = el("label", {class: "regional-boxes-ming-field"}, "Style", suggesting(styleInput));
         const lightingLabel = el("label", {class: "regional-boxes-ming-field"}, "Lighting", suggesting(lightingInput));
         const sceneRow = el("div", {class: "regional-boxes-scene"},
-            sceneLabel, styleLabel, lightingLabel, el("label", {}, "Additional prompt", suggesting(extraInput), extraLora));
+            sceneLabel, backgroundLabel, styleLabel, lightingLabel, el("label", {}, "Additional prompt", suggesting(extraInput), extraLora));
 
         const frame = el("div", {class: "regional-boxes-frame", title: "Drag to draw a box. The selected box: drag its tag to move it "
             + "and its handles to resize it (Shift keeps its shape, Alt does not snap); the arrow keys move it, Delete removes it, "
@@ -2192,13 +2365,13 @@
         function checkSize() {
             const lines = [];
             // with MOSS-Image, the MOSS-Image extension puts the { } back before the model reads the layout: no warning
-            if (dynamicPrompts()?.checked && (format() === FORMATS.coords || (format() === FORMATS.moss && !mossKeepsLayout()))) {
+            if (dynamicPrompts()?.checked && (format() === FORMATS.coords || format() === FORMATS.ideogram || (format() === FORMATS.moss && !mossKeepsLayout()))) {
                 lines.push("⚠ Dynamic Prompts is on: it removes the layout's { } before the model reads it, and the boxes can be lost. "
                     + "Turn off Dynamic Prompts enabled in its accordion below"
                     + (format() === FORMATS.moss ? ", or install the MOSS-Image extension (0.1.8 or newer), which puts them back." : "."));
             }
             const ta = prompt();
-            if (ta && [FORMATS.coords, FORMATS.moss, FORMATS.ming].includes(format()) && layoutStripped(ta.value)) {
+            if (ta && [FORMATS.coords, FORMATS.moss, FORMATS.ming, FORMATS.ideogram].includes(format()) && layoutStripped(ta.value)) {
                 lines.push("⚠ The layout in the prompt lost its { }: click Read from prompt, then Write to prompt, to put them back.");
             }
             if (format() === FORMATS.marks) lines.push(marksWarning());
@@ -2337,23 +2510,25 @@
             const fmt = format();
             resolved.textContent = state.format !== FORMATS.auto ? ""
                 : fmt === FORMATS.coords ? "→ FLUX 3: coordinates" : fmt === FORMATS.marks ? "→ Qwen-Image 2.1: marks"
-                    : fmt === FORMATS.moss ? "→ MOSS-Image: layout JSON" : fmt === FORMATS.ming ? "→ Ming-Image: layers JSON" : fmt === FORMATS.pan2 ? "→ PAN 2: timeline" : "→ this model reads no boxes";
+                    : fmt === FORMATS.moss ? "→ MOSS-Image: layout JSON" : fmt === FORMATS.ming ? "→ Ming-Image: layers JSON"
+                        : fmt === FORMATS.ideogram ? "→ Ideogram: JSON caption" : fmt === FORMATS.pan2 ? "→ PAN 2: timeline" : "→ this model reads no boxes";
             const timeline = fmt === FORMATS.pan2;
             drawLabel.style.display = fmt === FORMATS.marks ? "" : "none";
             mossOptions.style.display = fmt === FORMATS.moss ? "" : "none";
-            sceneRow.style.display = fmt === FORMATS.moss || fmt === FORMATS.ming ? "" : "none";
-            sceneLabel.style.display = fmt === FORMATS.moss ? "" : "none";
+            sceneRow.style.display = fmt === FORMATS.moss || fmt === FORMATS.ming || fmt === FORMATS.ideogram ? "" : "none";
+            sceneLabel.style.display = fmt === FORMATS.moss || fmt === FORMATS.ideogram ? "" : "none";
+            backgroundLabel.style.display = fmt === FORMATS.ideogram ? "" : "none";
             for (const node of [styleLabel, lightingLabel]) node.style.display = fmt === FORMATS.ming ? "" : "none";
             // PAN 2 places nothing in the picture: its timeline takes the place of the frame and the boxes
             for (const node of [frame, list]) node.style.display = timeline ? "none" : "";
             for (const node of [lastLabel, hideLabel, guideLabel, undoButton, redoButton]) node.style.display = timeline ? "none" : "";
             pan2.node.style.display = timeline ? "" : "none";
             showOpacity();
-            readButton.style.display = fmt === FORMATS.coords || fmt === FORMATS.moss || fmt === FORMATS.ming || timeline ? "" : "none";
+            readButton.style.display = fmt === FORMATS.coords || fmt === FORMATS.moss || fmt === FORMATS.ming || fmt === FORMATS.ideogram || timeline ? "" : "none";
             writeButton.disabled = fmt === FORMATS.none;
             const armed = state.armed && state.elements[state.armed.i];
             if (fmt === FORMATS.none) {
-                hint.textContent = "Regional Boxes works with FLUX 3 Image Klein, Qwen-Image 2.1, MOSS-Image, Ming-Image and PAN 2: load one of them, or pick its format above.";
+                hint.textContent = "Regional Boxes works with FLUX 3 Image Klein, Qwen-Image 2.1, MOSS-Image, Ming-Image, Ideogram and PAN 2: load one of them, or pick its format above.";
             } else if (timeline) {
                 hint.textContent = "Describe the look and the first frame, add who or what moves under Subjects, then build the clip on the timeline: "
                     + "split it into events and drag the lines between them, pick the camera moves, and drag on a subject's lane to add what it does. "
@@ -2363,6 +2538,10 @@
             } else if (!armed && fmt === FORMATS.moss) {
                 hint.textContent = "Describe the whole picture in Scene (or as the prompt), then drag on the frame to place each thing or text. "
                     + "Write to prompt turns it all into a MOSS-Image layout for the current Width and Height, with the Additional prompt after it.";
+            } else if (!armed && fmt === FORMATS.ideogram) {
+                hint.textContent = "Describe the whole picture in Scene (or as the prompt) and what fills it in Background, then drag on the frame "
+                    + "to place each thing or text. Write to prompt turns it all into Ideogram's JSON caption, with the Additional prompt after it; "
+                    + "Read from prompt loads a caption back, also one Magic Prompt wrote, whose elements come without boxes: draw them.";
             } else if (!armed && fmt === FORMATS.ming) {
                 hint.textContent = "Describe the whole picture in Style (or as the prompt) and its light, then drag on the frame to place each layer, "
                     + "from the background up: the first box is the bottom layer, the last one is on top (▲ ▼ change the order). "
@@ -2380,18 +2559,19 @@
 
         function renderBoxes() {
             const fmt = format();
-            const marks = fmt === FORMATS.marks, moss = fmt === FORMATS.moss, ming = fmt === FORMATS.ming;
+            const marks = fmt === FORMATS.marks, moss = fmt === FORMATS.moss, ming = fmt === FORMATS.ming, ideogram = fmt === FORMATS.ideogram;
             layer.replaceChildren();
             state.elements.forEach((e, i) => {
                 // the type is shown on where the box goes, or where it is in the reference when it is removed
-                const typedOn = !moss && (e.kind === KINDS.remove || !e.tgt) ? "src" : "tgt";
+                const typedOn = !moss && !ideogram && (e.kind === KINDS.remove || !e.tgt) ? "src" : "tgt";
                 for (const which of ["src", "tgt"]) {
                     const b = e[which];
-                    const hidden = marks || moss || ming ? which === "src"
+                    const hidden = marks || moss || ming || ideogram ? which === "src"
                         : (which === "tgt" && e.kind === KINDS.remove) || (which === "src" && (e.kind === KINDS.place || e.kind === KINDS.add));
                     if (!b || hidden) continue;
                     const [t, l, bo, r] = normBox(b);
-                    const label = marks ? colorName(e) : moss ? mossTag(e, i) : ming ? mingTag(e, i) : which === "src" ? `${e.id} (from)` : e.id;
+                    const label = marks ? colorName(e) : moss ? mossTag(e, i) : ming ? mingTag(e, i) : ideogram ? ideogramTag(e, i)
+                        : which === "src" ? `${e.id} (from)` : e.id;
                     // the name tag moves the box and the handles of the selected box (corners and sides) resize it; the
                     // rest of the box stays free, so a box can be drawn inside another
                     const tag = el("span", {class: "regional-boxes-tag", title: "Drag to move the box",
@@ -2406,7 +2586,7 @@
                             handle.style.borderColor = colorOf(e);
                             box.append(handle);
                         }
-                        if (which === typedOn && !marks && !ming) box.append(boxType(e, i, moss));
+                        if (which === typedOn && !marks && !ming) box.append(boxType(e, i, moss ? MOSS_LABELS : ideogram ? IDEOGRAM_LABELS : null));
                     }
                     layer.append(box);
                 }
@@ -2417,9 +2597,11 @@
         // character and text, or of FLUX 3's place, add new, from reference and remove (a box from a reference then asks
         // where it is in it). A button, not a menu: a drop-down's list would cover the frame, and a tap on it could reach
         // the frame below
-        function boxType(e, i, moss) {
-            const keys = moss ? MOSS_LABELS : Object.keys(LABELS);
-            const current = moss ? mossLabel(e) : e.kind;
+        function boxType(e, i, labels) {
+            // labels: MOSS-Image's or Ideogram's list of what a box holds; null for FLUX 3's kinds
+            const moss = !!labels;
+            const keys = moss ? labels : Object.keys(LABELS);
+            const current = moss ? (labels.includes(e.label) ? e.label : labels[0]) : e.kind;
             const next = keys[(keys.indexOf(current) + 1) % keys.length];
             const name = (k) => (moss ? k : LABELS[k]);
             const button = el("button", {class: "regional-boxes-box-type", title: `${moss ? "What the box holds" : "What to do with the box"}: click for ${name(next)}`,
@@ -2457,6 +2639,10 @@
                 }
                 if (fmt === FORMATS.ming) {
                     list.append(mingRow(e, i, swatch, actions));
+                    return;
+                }
+                if (fmt === FORMATS.ideogram) {
+                    list.append(ideogramRow(e, i, swatch, actions));
                     return;
                 }
                 if (marks) {
@@ -2576,6 +2762,66 @@
             return el("div", {class: "regional-boxes-coords", title: `On ${w}x${h}: y from ${-cy} to ${h - cy}, x from ${-cx} to ${w - cx}`},
                 ...names.flatMap((name, k) => [el("span", {}, name), inputs[k]]),
                 el("span", {class: "regional-boxes-coords-size"}, `px from the center, ${w}x${h}`), ...centerButtons(e));
+        }
+
+        // an Ideogram element: what it is (an object, or text with its exact words), how it looks, its colors, and its box on
+        // the 0-1000 grid; an element read without a box (Magic Prompt writes none) has a Draw button instead
+        function ideogramRow(e, i, swatch, actions) {
+            const row = el("div", {class: `regional-boxes-row regional-boxes-ming-row${i === state.selected ? " selected" : ""}${isIdeogramComplete(e) ? "" : " incomplete"}`});
+            const touch = () => row.classList.toggle("incomplete", !isIdeogramComplete(e));
+            const text = el("textarea", {class: "regional-boxes-text", rows: "1", placeholder: "The exact words to write (Enter for a new line)",
+                oninput: (ev) => { e.text = ev.target.value; touch(); renderBoxes(); }});
+            text.value = e.text || "";
+            const label = el("select", {title: "What the element is (type): an object, or text", onchange: (ev) => {
+                e.label = ev.target.value;
+                text.style.display = e.label === "text" ? "" : "none";
+                touch();
+                renderBoxes();
+            }}, ...IDEOGRAM_LABELS.map((k) => el("option", {value: k}, k)));
+            label.value = ideogramType(e) === "text" ? "text" : "object";
+            text.style.display = label.value === "text" ? "" : "none";
+            const desc = el("input", {type: "text", class: "regional-boxes-desc regional-boxes-ac", value: e.desc,
+                placeholder: "How it looks: an adult woman playing a guitar, a bold red sans-serif title on the sign...",
+                title: "The element's description (desc): for text, the lettering, the material and the light",
+                oninput: (ev) => { e.desc = ev.target.value; touch(); renderBoxes(); }});
+            const lora = loraButton(picker, desc, (v) => {
+                remember();
+                desc.value = e.desc = v;
+                touch();
+                renderBoxes();
+            }, ideogramLoraTitle());
+            row.append(swatch, el("span", {class: "regional-boxes-number"}, String(i + 1)), label, suggesting(desc), lora, text,
+                el("button", {class: "secondary gradio-button", title: e.tgt ? "Draw the box again" : "Draw where it goes (optional: without a box the model places it)",
+                    onclick: () => arm(i, "tgt")}, e.tgt ? "Redraw" : "Draw"),
+                ...actions, mingColorsEditor(e));
+            if (e.tgt) row.append(ideogramCoords(e));
+            if (mingColors(e.colors).length > IDEOGRAM_ELEMENT_COLORS) {
+                row.append(el("div", {class: "regional-boxes-coords"}, `⚠ Ideogram reads up to ${IDEOGRAM_ELEMENT_COLORS} colors per element`));
+            }
+            return row;
+        }
+
+        // the box as the caption writes it, [ymin, xmin, ymax, xmax] on the 0-1000 grid of the picture; typing a value moves
+        // that edge
+        function ideogramCoords(e) {
+            const names = ["ymin", "xmin", "ymax", "xmax"];
+            const inputs = names.map((name) => el("input", {type: "text", inputmode: "numeric", class: "regional-boxes-coord",
+                title: `${name}, from 0 to 1000 across the picture`,
+                onchange: () => {
+                    const box = parseIdeogramBox(inputs.map((input) => parseFloat(input.value)));
+                    if (box) {
+                        e.tgt = box;
+                        renderBoxes();
+                    }
+                    show();
+                }}));
+            function show() {
+                ideogramBox(e.tgt).forEach((v, k) => { inputs[k].value = String(v); });
+            }
+            show();
+            return el("div", {class: "regional-boxes-coords", title: "The box on Ideogram's 0-1000 grid (any size)"},
+                ...names.flatMap((name, k) => [el("span", {}, name), inputs[k]]),
+                el("span", {class: "regional-boxes-coords-size"}, "0-1000 grid"), ...centerButtons(e));
         }
 
         // a Ming-Image layer: its place in the stack (first = background), what it shows, how it sits among the others and
@@ -2926,6 +3172,16 @@
                 state.note = "";
                 syncFields(true);
                 checkSize();
+            } else if (fmt === FORMATS.ideogram) {
+                state.alert = "";
+                const current = parseIdeogram(ta.value);
+                // without a caption in the prompt, the fields are what still remembers the background and what followed it
+                const extra = state.edited.extra || !current ? state.extra : undefined;
+                const background = state.edited.background || !current ? state.background : undefined;
+                setValue(ta, writeIdeogram(ta.value, state.elements, {scene: state.caption, background, extra}));
+                state.note = "";
+                syncFields(true);
+                checkSize();
             } else if (fmt === FORMATS.ming) {
                 const current = parseMing(ta.value);
                 const style = (!current && splitTags(ta.value).text) || state.style.trim() || (current ? mingCanvas(ta.value).style : "");
@@ -2953,20 +3209,29 @@
         // typed into since, so a LoRA added from Forge's tab or a caption changed by hand shows up in the panel
         function syncFields(force) {
             const ta = prompt();
+            if (format() === FORMATS.ideogram) {
+                if (!ta || !parseIdeogram(ta.value)) return;
+                const fields = ideogramFields(ta.value);
+                if (force || !state.edited.caption) state.caption = sceneInput.value = fields.scene;
+                if (force || !state.edited.background) state.background = backgroundInput.value = fields.background;
+                if (force || !state.edited.extra) state.extra = extraInput.value = ideogramExtra(ta.value);
+                if (force) state.edited = {caption: false, extra: false, style: false, lighting: false, background: false};
+                return;
+            }
             if (format() === FORMATS.ming) {
                 if (!ta || !parseMing(ta.value)) return;
                 const canvas = mingCanvas(ta.value);
                 if (force || !state.edited.style) state.style = styleInput.value = canvas.style;
                 if (force || !state.edited.lighting) state.lighting = lightingInput.value = canvas.lighting;
                 if (force || !state.edited.extra) state.extra = extraInput.value = mingExtra(ta.value);
-                if (force) state.edited = {caption: false, extra: false, style: false, lighting: false};
+                if (force) state.edited = {caption: false, extra: false, style: false, lighting: false, background: false};
                 return;
             }
             const current = ta && parseMoss(ta.value);
             if (!current) return;
             if (force || !state.edited.caption) state.caption = sceneInput.value = mossCaption(ta.value);
             if (force || !state.edited.extra) state.extra = extraInput.value = mossExtra(ta.value);
-            if (force) state.edited = {caption: false, extra: false, style: false, lighting: false};
+            if (force) state.edited = {caption: false, extra: false, style: false, lighting: false, background: false};
         }
 
         function read() {
@@ -2985,6 +3250,11 @@
                 state.meta = metaInput.value = layout ? layout.meta : "";
                 state.canvas = canvasSelect.value = layout ? layout.canvas : "single";
                 state.written = layout ? [w, h] : null;
+                syncFields(true);
+                state.note = "";
+            } else if (format() === FORMATS.ideogram) {
+                const caption = readIdeogram(ta.value);
+                state.elements = caption ? caption.elements : [];
                 syncFields(true);
                 state.note = "";
             } else if (format() === FORMATS.ming) {
@@ -3350,7 +3620,7 @@
         });
         prompt()?.addEventListener("input", () => {
             state.alert = "";
-            if (format() === FORMATS.moss || format() === FORMATS.ming) syncFields(false);
+            if (format() === FORMATS.moss || format() === FORMATS.ming || format() === FORMATS.ideogram) syncFields(false);
             if (format() === FORMATS.pan2) pan2.forgetNote();
             checkSize();
         });

@@ -8,14 +8,14 @@
 
 [![Forge Neo](https://img.shields.io/badge/Forge-Neo-blue)](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo)
 [![Gradio](https://img.shields.io/badge/Gradio-4.40.0-orange)](https://gradio.app/)
-[![Version](https://img.shields.io/badge/Version-0.6.0-brightgreen)](https://github.com/eduardoabreu81/sd-regional-boxes-neo)
+[![Version](https://img.shields.io/badge/Version-0.7.0-brightgreen)](https://github.com/eduardoabreu81/sd-regional-boxes-neo)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-green.svg)](LICENSE)
 
 > **Extension for [Stable Diffusion WebUI Forge - Neo](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo)**
 
 </div>
 
-Draw boxes with the mouse, or a finger on a touch screen, to tell **FLUX 3 Image Klein**, **Qwen-Image 2.1**, **MOSS-Image** or **Ming-Image** where things go - the panel hands them to each model in the format it was trained on: **coordinates in the prompt** for FLUX 3, **boxes drawn on the picture** for Qwen-Image 2.1, a **layout prompt** for MOSS-Image, **Figma-style layers** for Ming-Image. No coordinates to type, no image editor needed.
+Draw boxes with the mouse, or a finger on a touch screen, to tell **FLUX 3 Image Klein**, **Qwen-Image 2.1**, **MOSS-Image**, **Ming-Image** or **Ideogram** where things go - the panel hands them to each model in the format it was trained on: **coordinates in the prompt** for FLUX 3, **boxes drawn on the picture** for Qwen-Image 2.1, a **layout prompt** for MOSS-Image, **Figma-style layers** for Ming-Image, a **JSON caption** for Ideogram 4 and 4.6. No coordinates to type, no image editor needed.
 
 For the **PAN 2** video model, the panel becomes a **timeline of the clip**: lay out what happens, the camera moves and what each subject does, and it writes PAN 2's structured description for you.
 
@@ -37,6 +37,15 @@ For the **PAN 2** video model, the panel becomes a **timeline of the clip**: lay
 ---
 
 ## 🆕 What's New
+
+### v0.7.0 - Ideogram JSON Captions
+
+- **Ideogram format** - for [Ideogram 4 and 4.6 dev](https://github.com/eduardoabreu81/ideogram-forge-neo): the boxes become Ideogram's JSON caption, the structured prompt both models were trained on - each box an element with its type (object or text), its exact words, its description, its colors and its `bbox` on the 0-1000 grid
+- **Scene** and **Background** - the caption's `high_level_description` and the background behind the boxes
+- **Magic Prompt's captions come in to be placed** - Read from prompt loads a caption written by the [Ideogram extension](https://github.com/eduardoabreu81/ideogram-forge-neo)'s ✨ Magic Prompt, whose elements have no boxes yet: draw them, and Write to prompt puts them in, with its style kept
+- Keys in the order Ideogram trained on, minified, colors as `#RRGGBB`; any field the panel does not edit (`style_description`...) is kept as read
+- **+ LoRA** next to a box keeps that LoRA inside it, with the Ideogram extension's regional LoRA
+- **Auto** picks it for an Ideogram checkpoint or the **ideogram** UI preset
 
 ### v0.6.0 - Ming-Image Layers
 
@@ -211,6 +220,18 @@ For the **PAN 2** video model, the panel becomes a **timeline of the clip**: lay
 - **Additional prompt** holds what goes outside the layers, such as LoRA tags; **+ LoRA** picks them from Forge's Lora tab
 - Needs the [Ming-Image extension](https://github.com/eduardoabreu81/ming-image-forge-neo), which keeps the layers whole with sd-dynamic-prompts on
 
+### 🧾 JSON Captions (Ideogram 4 and 4.6)
+
+- Describe the whole picture in **Scene** (or as the prompt) and what fills it behind the boxes in **Background**
+- Draw a box for each thing or text: pick **object** or **text** (the label at the bottom of the selected box changes it), describe how it looks, and for text type its exact words
+- **Colors** - the element's main colors as hex, up to five: change a swatch, **+** to add one, **⌖** to pick one from the screen, or paste a palette
+- Under each box, its edges on Ideogram's 0-1000 grid (`ymin`, `xmin`, `ymax`, `xmax`) - type a number to set one exactly; the boxes do not depend on the picture's size
+- **Write to prompt** turns it all into [Ideogram's JSON caption](https://github.com/ideogram-oss/ideogram4/blob/main/docs/prompting.md), keys in the trained order; **Read from prompt** loads one back - yours, or one Magic Prompt wrote, whose elements come without boxes for you to draw (a box is optional: without one the model places the element)
+- The caption's `style_description` and any other field the panel has no box for stay as they were
+- **+ LoRA** next to a box puts a LoRA in that element's description: with the Ideogram extension it acts only inside the box
+- **Additional prompt** holds what goes outside the caption, such as LoRA tags; **+ LoRA** picks them from Forge's Lora tab
+- Needs the [Ideogram extension](https://github.com/eduardoabreu81/ideogram-forge-neo), which also checks the caption against Ideogram's own verifier. Turn off sd-dynamic-prompts while you use it: it removes the caption's `{ }`
+
 ### 🎬 Timeline of the Clip (PAN 2)
 
 - PAN 2 does not place things in the picture: it follows a scene through time. The frame gives way to a **timeline** as long as the clip - the **Frames** you set
@@ -248,13 +269,14 @@ For the **PAN 2** video model, the panel becomes a **timeline of the clip**: lay
 
 <p align="center"><img src=".github/images/models.jpg" alt="Top: the teapot and vase layout as coordinates, on FLUX 3 and on Qwen-Image 2.1. Bottom: the cactus box drawn on the picture, on FLUX 3 and on Qwen-Image 2.1" width="560"></p>
 
-Regional Boxes works with four models, each in the format it was trained on. The image models were tested on an 8 GB RTX 2070, PAN 2 on an RTX 6000 Ada (48 GB):
+Regional Boxes works with these models, each in the format it was trained on. The image models were tested on an 8 GB RTX 2070, PAN 2 on an RTX 6000 Ada (48 GB):
 
 | Model | Format | |
 | :--- | :--- | :--- |
 | **FLUX 3 Image Klein** | Coordinates in the prompt | ✅ top left: things land in their boxes |
 | **Qwen-Image 2.1** | Marks on the picture | ✅ bottom right: the cactus in the box, the outline gone |
 | **MOSS-Image** | Layout prompt | ✅ the poster above: title, fox and subtitle in their boxes |
+| **Ideogram 4 / 4.6 dev** | JSON caption | not tested on a GPU yet: the format is Ideogram's own, checked by its verifier in the tests |
 | **PAN 2** | Timeline of the clip | ✅ a five-second clip built on the timeline: [PAN 2 Examples](https://github.com/eduardoabreu81/pan2-forge-neo/wiki/Examples) |
 
 FLUX 3 and Qwen-Image 2.1 do not follow each other's format (top right, bottom left), so **Auto** picks the format by the loaded model. With any other model the panel says so and writes nothing. For SD 1.5, SDXL, Anima, Z-Image and Krea 2, region tools that steer the model's attention work instead: [Forge Couple](https://github.com/Haoming02/sd-forge-couple) and [Regional Prompter](https://github.com/hako-mikan/sd-webui-regional-prompter).
@@ -311,6 +333,7 @@ For edits, use img2img with **Denoising strength** 1 and the model's reference o
 - **[Qwen-Image 2.1](https://huggingface.co/Qwen)** by the Qwen team - edits guided by marks on the picture
 - **[MOSS-Image](https://github.com/OpenMOSS/MOSS-Image)** by OpenMOSS - the layout prompt format
 - **[Ming-Image](https://github.com/inclusionAI/Ming-Image)** by inclusionAI - the Figma-style layers format, and its example prompt used in the tests (MIT License)
+- **[Ideogram](https://github.com/ideogram-oss)** - the JSON caption format of Ideogram 4 and 4.6 dev
 - **[PAN 2](https://huggingface.co/IFM/PAN2)** by the Institute of Foundation Models (IFM), MBZUAI - the structured description and its prompt guide
 - **[BBox Studio](https://github.com/Haoming02/sd-webui-forge-classic/discussions/1625)** - the ideas for undo, side handles, duplicate, keys and guides
 - **[SillySilk's JSON Builder](https://github.com/Haoming02/sd-webui-forge-classic/discussions/1645)** ([Forge-Neo-Silk-Custom](https://github.com/SillySilk/Forge-Neo-Silk-Custom)) - MOSS Regional LoRA, and the ideas for the LoRA picker, the picture strength, the box type on the frame and the selected box in front
