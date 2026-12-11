@@ -3,6 +3,10 @@
 # (javascript/regional_boxes.js) and writes the prompt; the script draws the boxes into the img2img input when the
 # panel is in "Marks on image" mode and the loaded model is Qwen-Image 2.1, and moves the Styles picked into the caption
 # of a MOSS-Image layout. Nothing of Forge Neo is patched.
+#
+# Where the panel is (Settings > Regional Boxes): in its accordion, or in a tab of its own next to Lora and JSON
+# Builder, laid out as a workspace. The tab is an empty Extra Networks page, as Forge Neo's JSON Builder makes its own;
+# the panel moves into it in the browser, and the accordion, which still holds the boxes for "Marks on image", is hidden.
 
 import sys
 from pathlib import Path
@@ -10,12 +14,50 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import gradio as gr
-from modules import scripts, shared
+from modules import script_callbacks, scripts, shared
+from modules.ui_extra_networks import ExtraNetworksPage, register_page
 
 from lib_regional_boxes import marks
 from lib_regional_boxes.styles import style_caption
 
 INFOTEXT = "Regional boxes"
+LAYOUTS = ["Accordion", "Tab"]
+
+
+def panel_layout():
+    """The place picked in Settings: "Accordion" (the default) or "Tab"."""
+    value = getattr(shared.opts, "regional_boxes_layout", LAYOUTS[0])
+    return value if value in LAYOUTS else LAYOUTS[0]
+
+
+class RegionalBoxesPage(ExtraNetworksPage):
+    """The Regional Boxes tab: no cards, only the place the panel moves into."""
+
+    def __init__(self):
+        super().__init__("Regional Boxes")
+
+    def create_item(self, *args, **kwargs):
+        return
+
+    def list_items(self):
+        return []
+
+
+def on_ui_settings():
+    section = ("regional_boxes", "Regional Boxes")
+    shared.opts.add_option("regional_boxes_layout", shared.OptionInfo(
+        LAYOUTS[0], "Where the panel is", gr.Radio, {"choices": LAYOUTS}, section=section,
+    ).info("Accordion: under the generation settings, as before. Tab: a tab of its own next to Lora and JSON Builder, "
+           "with the frame large and the boxes in a column beside it").needs_reload_ui())
+
+
+def on_before_ui():
+    if panel_layout() == "Tab":
+        register_page(RegionalBoxesPage())
+
+
+script_callbacks.on_ui_settings(on_ui_settings)
+script_callbacks.on_before_ui(on_before_ui)
 
 
 class RegionalBoxesScript(scripts.Script):
@@ -30,8 +72,11 @@ class RegionalBoxesScript(scripts.Script):
 
     def ui(self, is_img2img):
         tab = "img2img" if is_img2img else "txt2img"
-        with gr.Accordion("Regional Boxes", open=False, elem_id=f"regional_boxes_{tab}_accordion"):
-            gr.HTML(f'<div class="regional-boxes" data-tab="{tab}"></div>')
+        layout = "tab" if panel_layout() == "Tab" else "accordion"
+        # in the tab, the accordion stays only for the boxes below: hidden by CSS, as they are
+        classes = ["regional-boxes-tabbed"] if layout == "tab" else []
+        with gr.Accordion("Regional Boxes", open=False, elem_id=f"regional_boxes_{tab}_accordion", elem_classes=classes):
+            gr.HTML(f'<div class="regional-boxes" data-tab="{tab}" data-layout="{layout}"></div>')
             # the boxes for "Marks on image", filled by the panel; hidden by CSS (a hidden Gradio component is not
             # rendered at all, and the panel could not write it)
             data = gr.Textbox(value="", show_label=False, container=False, elem_id=f"regional_boxes_{tab}_data",

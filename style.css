@@ -596,53 +596,372 @@ html.regional-boxes-locked body {
     padding-bottom: max(12px, env(safe-area-inset-bottom));
 }
 
-/* the frame as big as the window lets it be on the left; everything else in a column on the right that scrolls while
-   the frame stays put */
-.regional-boxes.full {
+/* ---- the workspace: the Regional Boxes tab (Settings > Regional Boxes) and full screen. A toolbar over the frame;
+   beside it the scene, the boxes one line each and the selected box with all its fields ---- */
+
+/* in the tab, the accordion is left only with the boxes for "Marks on image" */
+.regional-boxes-tabbed {
+    display: none !important;
+}
+
+/* the tab is an empty Extra Networks page: no cards, no search or sort of its own */
+#txt2img_regional_boxes_cards_html,
+#img2img_regional_boxes_cards_html,
+#txt2img_regional_boxes_controls,
+#img2img_regional_boxes_controls {
+    display: none !important;
+}
+
+/* a toggle's words: long in the accordion, short in the toolbar */
+.regional-boxes-short,
+.regional-boxes.workspace .regional-boxes-long {
+    display: none;
+}
+
+.regional-boxes.workspace .regional-boxes-short {
+    display: inline;
+}
+
+.regional-boxes.workspace {
+    gap: 0;
+    border: 1px solid var(--border-color-primary, #444);
+    border-radius: 8px;
+}
+
+.regional-boxes.workspace.full {
     height: 100%;
+    border: none;
+    border-radius: 0;
+}
+
+.regional-boxes-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border-color-primary, #444);
+    background: var(--background-fill-secondary, transparent);
+    border-radius: 8px 8px 0 0;
+    font-size: 0.9em;
+}
+
+.regional-boxes.full .regional-boxes-bar {
+    border-radius: 0;
+}
+
+.regional-boxes-bar select,
+.regional-boxes-section select {
+    padding: 2px 6px;
+    border: 1px solid var(--border-color-primary, #888);
+    border-radius: 4px;
+    background: var(--input-background-fill, transparent);
+    color: inherit;
+}
+
+.regional-boxes-bar button.gradio-button {
+    padding: 3px 10px;
+    white-space: nowrap;
+}
+
+.regional-boxes-bar-sep {
+    align-self: stretch;
+    width: 1px;
+    margin: 2px 2px;
+    background: var(--border-color-primary, #444);
+}
+
+.regional-boxes-bar-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+}
+
+.regional-boxes-size {
+    font-variant-numeric: tabular-nums;
+    opacity: 0.85;
+}
+
+/* the toolbar's choices as buttons that stay pressed while they are on */
+.regional-boxes-bar label.regional-boxes-draw {
+    position: relative;
+    padding: 3px 10px;
+    border: 1px solid var(--border-color-primary, #444);
+    border-radius: 6px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.regional-boxes-bar label.regional-boxes-draw > input[type=checkbox] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.regional-boxes-bar label.regional-boxes-draw:has(> input[type=checkbox]:checked) {
+    border-color: var(--color-accent, #f97316);
+    background: color-mix(in srgb, var(--color-accent, #f97316) 20%, transparent);
+}
+
+.regional-boxes-bar label.regional-boxes-draw:has(> input[type=checkbox]:focus-visible) {
+    outline: 2px solid var(--color-accent, #f97316);
+    outline-offset: 1px;
+}
+
+/* the frame as big as the window lets it be, and the side column */
+.regional-boxes-grid {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(360px, 32%);
-    grid-template-rows: repeat(9, auto) 1fr;
-    column-gap: 20px;
-    row-gap: 8px;
-    align-content: start;
+    grid-template-columns: minmax(0, 1fr) minmax(340px, 32%);
+    min-height: 0;
+}
+
+.regional-boxes-canvas {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    padding: 12px;
+}
+
+.regional-boxes-canvas > .regional-boxes-warning,
+.regional-boxes-canvas > .regional-boxes-pan2 {
+    align-self: stretch;
+}
+
+.regional-boxes-canvas > .regional-boxes-hint {
+    max-width: 60em;
+    text-align: center;
+    font-size: 0.85em;
+}
+
+.regional-boxes.workspace .regional-boxes-frame {
+    width: min(100%, calc((100dvh - var(--regional-boxes-reserve, 240px)) * var(--regional-boxes-ratio, 1))) !important;
+    min-width: 240px;
+    max-width: none !important;
+    max-height: none !important;
+    margin: 0;
+}
+
+.regional-boxes.workspace.full .regional-boxes-frame {
+    --regional-boxes-reserve: 150px;
+}
+
+.regional-boxes-side {
+    min-width: 0;
+    border-left: 1px solid var(--border-color-primary, #444);
+}
+
+/* full screen: the frame stays, the column scrolls */
+.regional-boxes.workspace.full .regional-boxes-grid {
+    flex: 1;
+    grid-template-rows: minmax(0, 1fr);
+}
+
+.regional-boxes.workspace.full .regional-boxes-canvas,
+.regional-boxes.workspace.full .regional-boxes-side {
     overflow-y: auto;
     overscroll-behavior: contain;
 }
 
-.regional-boxes.full > * {
-    grid-column: 2;
-    min-width: 0;
+/* PAN 2: the timeline as wide as the panel, which has no boxes */
+.regional-boxes.workspace.timeline .regional-boxes-grid {
+    grid-template-columns: minmax(0, 1fr);
 }
 
-/* the LoRA list is placed from the panel's own edges, not a column's */
-.regional-boxes.full > .regional-boxes-lora {
-    grid-column: auto;
-    grid-row: auto;
-}
-
-.regional-boxes.full > .regional-boxes-frame,
-.regional-boxes.full > .regional-boxes-pan2 {
-    grid-column: 1;
-    grid-row: 1 / -1;
-}
-
-.regional-boxes.full > .regional-boxes-frame {
-    position: sticky;
-    top: 0;
-    align-self: start;
-    justify-self: center;
-    width: min(100%, calc((100dvh - 100px) * var(--regional-boxes-ratio, 1))) !important;
-    max-width: none !important;
-    max-height: none !important;
-    margin: 0;
+.regional-boxes.workspace.timeline .regional-boxes-side {
+    display: none;
 }
 
 .regional-boxes.full .regional-boxes-full-button {
     display: none;
 }
 
-/* a phone: the frame on top, held there while the rows scroll under it */
+/* the parts of the side column, each folded by a click on its title */
+.regional-boxes-section {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border-color-primary, #444);
+}
+
+.regional-boxes-section-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.regional-boxes-section-head button.gradio-button {
+    padding: 2px 10px;
+    white-space: nowrap;
+}
+
+.regional-boxes button.regional-boxes-section-title {
+    all: unset;
+    flex: 1;
+    cursor: pointer;
+    font-size: 0.78em;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    opacity: 0.8;
+}
+
+.regional-boxes button.regional-boxes-section-title::before {
+    content: "▾ ";
+}
+
+.regional-boxes-section.closed button.regional-boxes-section-title::before {
+    content: "▸ ";
+}
+
+.regional-boxes button.regional-boxes-section-title:focus-visible,
+.regional-boxes button.regional-boxes-pick:focus-visible {
+    outline: 2px solid var(--color-accent, #f97316);
+    outline-offset: 1px;
+}
+
+.regional-boxes-section.closed .regional-boxes-section-body {
+    display: none;
+}
+
+.regional-boxes-section-body {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+/* the scene's fields one under the other */
+.regional-boxes-section .regional-boxes-scene {
+    flex-direction: column;
+    flex-wrap: nowrap;
+}
+
+.regional-boxes-section .regional-boxes-scene label,
+.regional-boxes-section .regional-boxes-scene label:first-child,
+.regional-boxes-section .regional-boxes-scene label:last-child,
+.regional-boxes-section .regional-boxes-scene label.regional-boxes-ming-field {
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+.regional-boxes-section .regional-boxes-scene label > .regional-boxes-ac-wrap {
+    flex: 1 1 100%;
+}
+
+.regional-boxes-section .regional-boxes-moss {
+    flex-wrap: wrap;
+}
+
+.regional-boxes-section .regional-boxes-moss input.regional-boxes-meta {
+    flex: 1;
+    width: auto;
+    min-width: 8em;
+}
+
+/* the list: one line per box */
+.regional-boxes-row.compact {
+    flex-wrap: nowrap;
+    gap: 2px;
+    padding: 0;
+}
+
+.regional-boxes-row.compact:hover {
+    background: var(--background-fill-secondary, rgba(128, 128, 128, 0.15));
+}
+
+.regional-boxes-row.compact.selected {
+    outline: none;
+    background: color-mix(in srgb, var(--color-accent, #f97316) 18%, transparent);
+}
+
+.regional-boxes button.regional-boxes-pick {
+    all: unset;
+    box-sizing: border-box;
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 6px;
+    border-radius: 4px;
+    cursor: pointer;
+}
+
+.regional-boxes-what {
+    flex: none;
+    opacity: 0.75;
+}
+
+.regional-boxes-words {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.regional-boxes-empty {
+    padding: 4px 2px;
+    font-size: 0.9em;
+    opacity: 0.7;
+}
+
+/* the selected box: its row laid out in a column, each field under its caption */
+.regional-boxes-inspector .regional-boxes-row {
+    gap: 8px;
+    padding: 0;
+    outline: none;
+    opacity: 1;
+}
+
+.regional-boxes-inspector .regional-boxes-row > .regional-boxes-swatch,
+.regional-boxes-inspector .regional-boxes-row > .regional-boxes-number,
+.regional-boxes-inspector .regional-boxes-row > .regional-boxes-color {
+    display: none;
+}
+
+.regional-boxes-field {
+    flex: 1 1 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.regional-boxes-field-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.85em;
+}
+
+.regional-boxes-field-head > span {
+    flex: 1;
+    opacity: 0.8;
+}
+
+.regional-boxes-inspector .regional-boxes-field .regional-boxes-ac-wrap,
+.regional-boxes-inspector .regional-boxes-field input[type=text],
+.regional-boxes-inspector .regional-boxes-field textarea {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+}
+
+.regional-boxes-inspector .regional-boxes-coords,
+.regional-boxes-inspector .regional-boxes-colors {
+    padding-left: 0;
+}
+
+/* a phone: the frame on top, the column under it */
 @media (max-width: 767px) {
     .regional-boxes-overlay-bar {
         padding: 6px 8px;
@@ -655,24 +974,38 @@ html.regional-boxes-locked body {
     }
 
     .regional-boxes-overlay-body {
-        padding: 8px;
+        padding: 0;
     }
 
-    .regional-boxes.full {
-        display: flex;
-        flex-direction: column;
+    .regional-boxes-grid {
+        display: block;
     }
 
-    .regional-boxes.full > .regional-boxes-frame {
-        order: -1;
-        z-index: 4;
-        flex: none;
+    .regional-boxes-side {
+        border-left: none;
+        border-top: 1px solid var(--border-color-primary, #444);
+    }
+
+    .regional-boxes.workspace .regional-boxes-frame {
         width: min(100%, calc(48dvh * var(--regional-boxes-ratio, 1))) !important;
-        align-self: center;
-        /* a band of the page's background as wide as the screen, so the rows scrolling under the frame do not show
-           at its sides */
-        box-shadow: 0 0 0 100vw var(--body-background-fill, #0b0f19);
-        clip-path: inset(-8px -100vw -8px -100vw);
+    }
+
+    /* full screen: the whole panel scrolls, the frame held at the top while the column goes under it */
+    .regional-boxes.workspace.full {
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+
+    .regional-boxes.workspace.full .regional-boxes-canvas,
+    .regional-boxes.workspace.full .regional-boxes-side {
+        overflow: visible;
+    }
+
+    .regional-boxes.workspace.full .regional-boxes-canvas {
+        position: sticky;
+        top: 0;
+        z-index: 4;
+        background: var(--body-background-fill, #0b0f19);
     }
 }
 

@@ -1449,6 +1449,27 @@
         return el("span", {class: "regional-boxes-ac-wrap"}, field);
     }
 
+    // a label's words in the accordion and its short form in the workspace's toolbar (style.css shows one of them)
+    function longShort(long, short) {
+        return [el("span", {class: "regional-boxes-long"}, long), el("span", {class: "regional-boxes-short"}, short)];
+    }
+
+    // a describing field: one line in a row of the accordion's list, a few lines in the workspace's selected box
+    function textField(wide, attrs, value) {
+        const node = wide ? el("textarea", {...attrs, rows: "4"}) : el("input", {type: "text", ...attrs});
+        node.value = value || "";
+        return node;
+    }
+
+    // a field of a row as it goes into the row: in the selected box of the workspace (wide), under a caption of its own
+    // with the extras (a + LoRA) beside the caption; in the accordion's list, as it was, the extras after it
+    function fieldParts(wide, label, node, ...extras) {
+        if (!wide) return [node, ...extras];
+        const input = node.matches("input, textarea, select") ? node : node.querySelector("input, textarea, select");
+        if (input && !input.getAttribute("aria-label")) input.setAttribute("aria-label", label);
+        return [el("div", {class: "regional-boxes-field"}, el("div", {class: "regional-boxes-field-head"}, el("span", {}, label), ...extras), node)];
+    }
+
     function setValue(textarea, value) {
         if (!textarea || textarea.value === value) return;
         textarea.value = value;
@@ -2179,16 +2200,17 @@
         const formatSelect = el("select", {class: "regional-boxes-format", onchange: (ev) => { state.format = ev.target.value; render(); }},
             ...Object.keys(FORMAT_LABELS).map((k) => el("option", {value: k}, FORMAT_LABELS[k])));
         const drawToggle = el("input", {type: "checkbox", checked: true, onchange: (ev) => { state.draw = ev.target.checked; syncData(); }});
-        const drawLabel = el("label", {class: "regional-boxes-draw"}, drawToggle, " Draw the boxes on the input picture when generating");
+        const drawLabel = el("label", {class: "regional-boxes-draw", title: "Draw the boxes on the input picture when generating"},
+            drawToggle, ...longShort(" Draw the boxes on the input picture when generating", "Draw on the input"));
         const lastToggle = el("input", {type: "checkbox", checked: true, onchange: (ev) => { state.last = ev.target.checked; showBackground(); }});
         const lastLabel = el("label", {class: "regional-boxes-draw", title: "Stretched to the current Width and Height"},
-            lastToggle, " Show the last picture behind the boxes");
+            lastToggle, ...longShort(" Show the last picture behind the boxes", "Last picture"));
         const hideToggle = el("input", {type: "checkbox", onchange: (ev) => {
             state.hidden = ev.target.checked;
             frame.classList.toggle("boxes-hidden", state.hidden);
         }});
         const hideLabel = el("label", {class: "regional-boxes-draw", title: "The picture behind them, whole; no box can be drawn meanwhile"},
-            hideToggle, " Hide the boxes");
+            hideToggle, ...longShort(" Hide the boxes", "Hide boxes"));
         const resolved = el("span", {class: "regional-boxes-resolved"});
         const metaInput = el("input", {type: "text", class: "regional-boxes-meta", placeholder: "poster, flat illustration...",
             title: "Medium and genre of the picture, separated by commas (summary.meta)", oninput: (ev) => { state.meta = ev.target.value; }});
@@ -2230,7 +2252,8 @@
                 ev.preventDefault();
                 swapSize();
             }}, "⇅ W×H");
-        const top = el("div", {class: "regional-boxes-top"}, fullButton, el("span", {}, "Format "), formatSelect, resolved, tab === "img2img" ? drawLabel : lastLabel,
+        const formatText = el("span", {}, "Format ");
+        const top = el("div", {class: "regional-boxes-top"}, fullButton, formatText, formatSelect, resolved, tab === "img2img" ? drawLabel : lastLabel,
             hideLabel, guideLabel, snapLabel, pictureLabel, swapButton, mossOptions);
         const sceneInput = el("textarea", {class: "regional-boxes-scene-text regional-boxes-ac", rows: "2",
             placeholder: "The whole picture in a sentence or two: who is there, doing what, where, in what light...",
@@ -2291,12 +2314,8 @@
         const undoButton = el("button", {class: "lg secondary gradio-button", title: "Undo the last change to the boxes (Ctrl+Z)",
             onclick: () => undo()}, "↶ Undo");
         const redoButton = el("button", {class: "lg secondary gradio-button", title: "Redo it (Ctrl+Y)", onclick: () => redo()}, "↷ Redo");
-        const buttons = el("div", {class: "regional-boxes-buttons"},
-            writeButton,
-            readButton,
-            el("button", {class: "lg secondary gradio-button", onclick: () => clear()}, "Clear"),
-            undoButton,
-            redoButton);
+        const clearButton = el("button", {class: "lg secondary gradio-button", title: "Delete every box", onclick: () => clear()}, "Clear");
+        const buttons = el("div", {class: "regional-boxes-buttons"}, writeButton, readButton, clearButton, undoButton, redoButton);
         host.append(top, sceneRow, hint, warning, frame, list, buttons);
 
         // Tag Autocomplete, when installed, on the fields that describe things: hooked on their first focus, since the
@@ -2324,6 +2343,142 @@
             lora: picker,
         });
         host.insertBefore(pan2.node, frame);
+
+        // ---- the workspace: the Regional Boxes tab (Settings > Regional Boxes) and full screen. A toolbar over the frame
+        // and, beside it, the scene, the boxes one line each, and the selected box with room to describe it. The same
+        // nodes as in the accordion, moved (see arrange): nothing is built twice ----
+        const tabbed = host.dataset.layout === "tab";
+        const workspace = () => tabbed || host.classList.contains("full");
+        const sizeText = el("span", {class: "regional-boxes-size", title: "Width × Height of the picture"});
+        // the toolbar's actions, kept together at its right end when it wraps
+        const barActions = el("span", {class: "regional-boxes-bar-actions"});
+        const barSep = () => el("span", {class: "regional-boxes-bar-sep"});
+
+        // a part of the side column, folded by a click on its title
+        function section(title, ...extra) {
+            const head = el("button", {class: "regional-boxes-section-title", "aria-expanded": "true"}, title);
+            const body = el("div", {class: "regional-boxes-section-body"});
+            const node = el("div", {class: "regional-boxes-section"}, el("div", {class: "regional-boxes-section-head"}, head, ...extra), body);
+            head.addEventListener("click", (ev) => {
+                ev.preventDefault();
+                head.setAttribute("aria-expanded", String(!node.classList.toggle("closed")));
+            });
+            return {node, head, body};
+        }
+        const addButton = el("button", {class: "secondary gradio-button", title: "A new box in the middle of the picture, to place and describe",
+            onclick: (ev) => {
+                ev.preventDefault();
+                addBox();
+            }}, "+ Add box");
+        const sceneSection = section("Scene");
+        const boxesSection = section("Boxes", addButton);
+        const inspector = el("div", {class: "regional-boxes-inspector"});
+        const inspectorSection = section("Selected box");
+        inspectorSection.body.append(inspector);
+        const side = el("div", {class: "regional-boxes-side"}, sceneSection.node, boxesSection.node, inspectorSection.node);
+        const canvasCol = el("div", {class: "regional-boxes-canvas"});
+        const grid = el("div", {class: "regional-boxes-grid"}, canvasCol, side);
+        const bar = el("div", {class: "regional-boxes-bar"});
+
+        // the panel's nodes where the layout puts them: the workspace (the tab, or full screen), else the accordion
+        function arrange() {
+            const shown = tab === "img2img" ? drawLabel : lastLabel;
+            // the toolbar's main action
+            writeButton.classList.toggle("primary", workspace());
+            writeButton.classList.toggle("secondary", !workspace());
+            if (workspace()) {
+                host.classList.add("workspace");
+                bar.replaceChildren(formatText, formatSelect, resolved, barSep(), sizeText, swapButton, barSep(), undoButton, redoButton, barSep(),
+                    guideLabel, snapLabel, hideLabel, shown, pictureLabel, barActions);
+                barActions.replaceChildren(clearButton, readButton, writeButton, fullButton);
+                sceneSection.body.replaceChildren(sceneRow, mossOptions);
+                boxesSection.body.replaceChildren(list);
+                canvasCol.replaceChildren(warning, pan2.node, frame, hint);
+                top.remove();
+                buttons.remove();
+                host.prepend(bar, grid);
+            } else {
+                host.classList.remove("workspace");
+                top.replaceChildren(fullButton, formatText, formatSelect, resolved, shown, hideLabel, guideLabel, snapLabel, pictureLabel, swapButton, mossOptions);
+                buttons.replaceChildren(writeButton, readButton, clearButton, undoButton, redoButton);
+                host.prepend(top, sceneRow, hint, warning, pan2.node, frame, list, buttons);
+                bar.remove();
+                grid.remove();
+            }
+            render();
+        }
+
+        // a box in the middle of the picture, selected, for one who starts from the list rather than the frame
+        function addBox() {
+            if (format() === FORMATS.marks && state.elements.length >= PALETTE.length) return;
+            remember();
+            state.counter += 1;
+            const shift = (state.elements.length % 8) * 25;
+            state.elements.push({id: `obj_${state.counter}`, desc: "", kind: tab === "img2img" ? KINDS.add : KINDS.place,
+                tgt: [350 + shift, 300 + shift, 650 + shift, 700 + shift], src: null, ref: 0, color: nextColor(), label: "object",
+                text: "", relation: "", colors: []});
+            select(state.elements.length - 1);
+        }
+
+        function select(i) {
+            state.selected = i;
+            state.which = state.elements[i] && !state.elements[i].tgt ? "src" : "tgt";
+            state.armed = null;
+            render();
+        }
+
+        // the workspace's list: one line per box (its color, number, what it is and the start of its description); a
+        // click selects it, and the selected box opens below with all its fields (renderInspector)
+        function renderCompact() {
+            const fmt = format();
+            const marked = fmt === FORMATS.marks ? marksOf(state.elements) : [];
+            list.replaceChildren(...state.elements.map((e, i) => {
+                const swatch = el("span", {class: "regional-boxes-swatch"});
+                swatch.style.background = colorOf(e);
+                const isText = (fmt === FORMATS.moss && mossLabel(e) === "text") || (fmt === FORMATS.ideogram && ideogramType(e) === "text");
+                const what = fmt === FORMATS.marks ? colorName(e) : fmt === FORMATS.moss ? mossLabel(e)
+                    : fmt === FORMATS.ideogram ? (isText ? "text" : "object") : fmt === FORMATS.ming ? "" : `<${e.id}>`;
+                const words = String((isText && String(e.text || "").trim()) || splitTags(e.desc || "").text).replace(/\s+/g, " ").trim();
+                const complete = fmt === FORMATS.marks ? marked.includes(e) : fmt === FORMATS.moss ? isMossComplete(e)
+                    : fmt === FORMATS.ming ? isMingComplete(e) : fmt === FORMATS.ideogram ? isIdeogramComplete(e) : isComplete(e);
+                const pick = el("button", {class: "regional-boxes-pick", title: "Select the box", onclick: (ev) => {
+                    ev.preventDefault();
+                    select(i);
+                }}, swatch, el("span", {class: "regional-boxes-number"}, String(i + 1)),
+                what ? el("span", {class: "regional-boxes-what"}, what) : "",
+                el("span", {class: "regional-boxes-words"}, words ? (isText && e.text ? `"${words}"` : words) : "No description yet"));
+                const row = el("div", {class: `regional-boxes-row compact${i === state.selected ? " selected" : ""}${complete ? "" : " incomplete"}`}, pick);
+                if (fmt === FORMATS.ming) {
+                    row.append(el("button", {class: "secondary gradio-button regional-boxes-order", title: "One layer back, toward the background",
+                        disabled: i === 0, onclick: () => moveLayer(i, -1)}, "▲"),
+                    el("button", {class: "secondary gradio-button regional-boxes-order", title: "One layer forward, toward the top",
+                        disabled: i === state.elements.length - 1, onclick: () => moveLayer(i, 1)}, "▼"));
+                }
+                return row;
+            }));
+            if (!state.elements.length) list.append(el("div", {class: "regional-boxes-empty"}, "Drag on the frame to draw a box, or add one with + Add box."));
+            boxesSection.head.textContent = `${fmt === FORMATS.ming ? "Layers, back to front" : "Boxes"} · ${state.elements.length}`;
+            addButton.disabled = fmt === FORMATS.marks && state.elements.length >= PALETTE.length;
+        }
+
+        // the selected box with all its fields, as its row in the accordion's list, laid out in a column
+        function renderInspector() {
+            const i = state.selected, e = state.elements[i];
+            const fmt = format();
+            if (!e) {
+                inspectorSection.head.textContent = "Selected box";
+                inspector.replaceChildren(el("div", {class: "regional-boxes-empty"}, "Select a box on the frame or in the list to describe it here."));
+                return;
+            }
+            inspectorSection.head.textContent = fmt === FORMATS.marks ? `The ${colorName(e)} box`
+                : fmt === FORMATS.ming ? `Layer ${i + 1} of ${state.elements.length}` : `Box ${i + 1}`;
+            inspector.replaceChildren(rowFor(e, i, true));
+        }
+
+        // typing in the selected box shows in its line of the list
+        host.addEventListener("input", (ev) => {
+            if (workspace() && inspector.contains(ev.target)) renderCompact();
+        });
 
         // the size of the picture to make: Width x Height, or in img2img's "Resize by" tab the size Forge shows it will be
         function size() {
@@ -2445,6 +2600,7 @@
             // in full screen the frame fills the window instead, by this shape (style.css)
             host.style.setProperty("--regional-boxes-ratio", String(w / h));
             if (full) full.size.textContent = `${w}×${h}`;
+            sizeText.textContent = `${w} × ${h}`;
             // the MOSS rows show pixels of the current size: rebuild them when it changes (only then, or the focus of the
             // field being clicked would be lost)
             if (`${w}x${h}` !== listedSize && format() === FORMATS.moss) renderList();
@@ -2516,6 +2672,9 @@
             drawLabel.style.display = fmt === FORMATS.marks ? "" : "none";
             mossOptions.style.display = fmt === FORMATS.moss ? "" : "none";
             sceneRow.style.display = fmt === FORMATS.moss || fmt === FORMATS.ming || fmt === FORMATS.ideogram ? "" : "none";
+            // the workspace: no Scene part where the format has none, and the timeline as wide as the panel
+            sceneSection.node.style.display = sceneRow.style.display;
+            host.classList.toggle("timeline", timeline);
             sceneLabel.style.display = fmt === FORMATS.moss || fmt === FORMATS.ideogram ? "" : "none";
             backgroundLabel.style.display = fmt === FORMATS.ideogram ? "" : "none";
             for (const node of [styleLabel, lightingLabel]) node.style.display = fmt === FORMATS.ming ? "" : "none";
@@ -2622,68 +2781,70 @@
         }
 
         function renderList() {
+            listedSize = size().join("x");
+            if (workspace()) {
+                renderCompact();
+                renderInspector();
+                return;
+            }
+            list.replaceChildren(...state.elements.map((e, i) => rowFor(e, i, false)));
+        }
+
+        // a box's row with all its fields: a line of the accordion's list, or the workspace's selected box (wide)
+        function rowFor(e, i, wide) {
             const fmt = format();
             const marks = fmt === FORMATS.marks;
-            listedSize = size().join("x");
-            list.replaceChildren();
-            state.elements.forEach((e, i) => {
-                const copyButton = el("button", {class: "secondary gradio-button", title: "Duplicate the box (Ctrl+D)",
-                    disabled: marks && state.elements.length >= PALETTE.length, onclick: () => duplicate(i)}, "⧉");
-                const deleteButton = el("button", {class: "secondary gradio-button", title: "Delete (Delete)", onclick: () => remove(i)}, "✕");
-                const actions = [copyButton, deleteButton];
-                const swatch = el("span", {class: "regional-boxes-swatch", title: colorName(e), onclick: () => { state.selected = i; render(); }});
-                swatch.style.background = colorOf(e);
-                if (fmt === FORMATS.moss) {
-                    list.append(mossRow(e, i, swatch, actions));
-                    return;
-                }
-                if (fmt === FORMATS.ming) {
-                    list.append(mingRow(e, i, swatch, actions));
-                    return;
-                }
-                if (fmt === FORMATS.ideogram) {
-                    list.append(ideogramRow(e, i, swatch, actions));
-                    return;
-                }
-                if (marks) {
-                    // typing updates the state in place: rebuilding the list would drop the focus and the next click
-                    const row = el("div", {class: `regional-boxes-row${i === state.selected ? " selected" : ""}${marksOf(state.elements).includes(e) ? "" : " incomplete"}`},
-                        swatch, el("span", {class: "regional-boxes-color"}, colorName(e)),
-                        suggesting(el("input", {type: "text", class: "regional-boxes-desc regional-boxes-ac", value: e.desc, placeholder: "What to do inside the box: add a red beanie, change the shirt to denim, remove it...",
-                            oninput: (ev) => { e.desc = ev.target.value; row.classList.toggle("incomplete", !marksOf(state.elements).includes(e)); syncData(); }})),
-                        ...centerButtons(e),
-                        el("button", {class: "secondary gradio-button", title: "Draw the box again", onclick: () => arm(i, "tgt")}, "Redraw"),
-                        ...actions);
-                    list.append(row);
-                    return;
-                }
-                const kind = el("select", {onchange: (ev) => {
-                    e.kind = ev.target.value;
-                    if ((e.kind === KINDS.ref || e.kind === KINDS.remove) && !e.src) arm(i, "src");
-                    render();
-                }}, ...Object.keys(LABELS).map((k) => el("option", {value: k}, LABELS[k])));
-                kind.value = e.kind;
-                const ref = el("select", {onchange: (ev) => { e.ref = parseInt(ev.target.value, 10); render(); }},
-                    ...Array.from({length: 10}, (_, n) => el("option", {value: String(n)}, `ref ${n + 1}`)));
-                ref.value = String(e.ref || 0);
-                ref.style.display = e.kind === KINDS.ref || e.kind === KINDS.remove ? "" : "none";
-                const needsSrc = e.kind === KINDS.ref || e.kind === KINDS.remove;
-                const tagButton = el("button", {class: "secondary gradio-button", title: "Insert <name> at the cursor in the prompt", onclick: () => insertTag(e.id)}, `<${e.id}>`);
-                const row = el("div", {class: `regional-boxes-row${i === state.selected ? " selected" : ""}${isComplete(e) ? "" : " incomplete"}`},
-                    swatch,
-                    el("input", {type: "text", value: e.id, title: "Name: the caption mentions it as <name>", oninput: (ev) => {
-                        e.id = ev.target.value.trim().replace(/[\s<>"]+/g, "_");
-                        tagButton.textContent = `<${e.id}>`;
-                        row.classList.toggle("incomplete", !isComplete(e));
-                        renderBoxes();
-                    }}),
-                    suggesting(el("input", {type: "text", class: "regional-boxes-desc regional-boxes-ac", value: e.desc, placeholder: "Short description: look, colors, material", oninput: (ev) => { e.desc = ev.target.value; }})),
-                    kind, ref,
-                    needsSrc ? el("button", {class: "secondary gradio-button", title: "Draw where it is in the reference", onclick: () => arm(i, "src")}, e.src ? "Redraw from" : "Draw from") : "",
-                    e.kind !== KINDS.remove ? el("button", {class: "secondary gradio-button", title: "Draw where it goes", onclick: () => arm(i, "tgt")}, e.tgt ? "Redraw" : "Draw") : "",
-                    ...(e.kind !== KINDS.remove ? centerButtons(e) : []), tagButton, ...actions);
-                list.append(row);
-            });
+            const copyButton = el("button", {class: "secondary gradio-button", title: "Duplicate the box (Ctrl+D)",
+                disabled: marks && state.elements.length >= PALETTE.length, onclick: () => duplicate(i)}, wide ? "⧉ Duplicate" : "⧉");
+            const deleteButton = el("button", {class: "secondary gradio-button", title: "Delete (Delete)", onclick: () => remove(i)}, wide ? "✕ Delete" : "✕");
+            const actions = [copyButton, deleteButton];
+            const swatch = el("span", {class: "regional-boxes-swatch", title: colorName(e), onclick: () => { state.selected = i; render(); }});
+            swatch.style.background = colorOf(e);
+            if (fmt === FORMATS.moss) return mossRow(e, i, swatch, actions, wide);
+            if (fmt === FORMATS.ming) return mingRow(e, i, swatch, actions, wide);
+            if (fmt === FORMATS.ideogram) return ideogramRow(e, i, swatch, actions, wide);
+            if (marks) {
+                // typing updates the state in place: rebuilding the list would drop the focus and the next click
+                const row = el("div", {class: `regional-boxes-row${i === state.selected ? " selected" : ""}${marksOf(state.elements).includes(e) ? "" : " incomplete"}`});
+                const desc = textField(wide, {class: "regional-boxes-desc regional-boxes-ac", placeholder: "What to do inside the box: add a red beanie, change the shirt to denim, remove it...",
+                    oninput: (ev) => { e.desc = ev.target.value; row.classList.toggle("incomplete", !marksOf(state.elements).includes(e)); syncData(); }}, e.desc);
+                row.append(swatch, el("span", {class: "regional-boxes-color"}, colorName(e)),
+                    ...fieldParts(wide, "What to do inside the box", suggesting(desc)),
+                    ...centerButtons(e),
+                    el("button", {class: "secondary gradio-button", title: "Draw the box again", onclick: () => arm(i, "tgt")}, "Redraw"),
+                    ...actions);
+                return row;
+            }
+            const kind = el("select", {title: "What to do with the box", onchange: (ev) => {
+                e.kind = ev.target.value;
+                if ((e.kind === KINDS.ref || e.kind === KINDS.remove) && !e.src) arm(i, "src");
+                render();
+            }}, ...Object.keys(LABELS).map((k) => el("option", {value: k}, LABELS[k])));
+            kind.value = e.kind;
+            const ref = el("select", {title: "The reference picture it is in", onchange: (ev) => { e.ref = parseInt(ev.target.value, 10); render(); }},
+                ...Array.from({length: 10}, (_, n) => el("option", {value: String(n)}, `ref ${n + 1}`)));
+            ref.value = String(e.ref || 0);
+            ref.style.display = e.kind === KINDS.ref || e.kind === KINDS.remove ? "" : "none";
+            const needsSrc = e.kind === KINDS.ref || e.kind === KINDS.remove;
+            const tagButton = el("button", {class: "secondary gradio-button", title: "Insert <name> at the cursor in the prompt", onclick: () => insertTag(e.id)}, `<${e.id}>`);
+            const row = el("div", {class: `regional-boxes-row${i === state.selected ? " selected" : ""}${isComplete(e) ? "" : " incomplete"}`});
+            const name = el("input", {type: "text", class: "regional-boxes-name", value: e.id, title: "Name: the caption mentions it as <name>", oninput: (ev) => {
+                e.id = ev.target.value.trim().replace(/[\s<>"]+/g, "_");
+                tagButton.textContent = `<${e.id}>`;
+                row.classList.toggle("incomplete", !isComplete(e));
+                renderBoxes();
+            }});
+            const desc = textField(wide, {class: "regional-boxes-desc regional-boxes-ac", placeholder: "Short description: look, colors, material",
+                oninput: (ev) => { e.desc = ev.target.value; }}, e.desc);
+            row.append(swatch,
+                // the <name> button: beside the name in the selected box, near the end of the accordion's line as before
+                ...(wide ? fieldParts(wide, "Name, written as <name> in the prompt", name, tagButton) : [name]),
+                ...fieldParts(wide, "Description", suggesting(desc)),
+                kind, ref,
+                needsSrc ? el("button", {class: "secondary gradio-button", title: "Draw where it is in the reference", onclick: () => arm(i, "src")}, e.src ? "Redraw from" : "Draw from") : "",
+                e.kind !== KINDS.remove ? el("button", {class: "secondary gradio-button", title: "Draw where it goes", onclick: () => arm(i, "tgt")}, e.tgt ? "Redraw" : "Draw") : "",
+                ...(e.kind !== KINDS.remove ? centerButtons(e) : []), ...(wide ? [] : [tagButton]), ...actions);
+            return row;
         }
 
         // centers the box across or down the picture, keeping its size
@@ -2701,24 +2862,25 @@
                 onclick: () => go("y")}, "⇕")];
         }
 
-        function mossRow(e, i, swatch, actions) {
+        function mossRow(e, i, swatch, actions, wide) {
             // typing updates the state in place, as in the marks list: rebuilding the list would drop the focus
             const row = el("div", {class: `regional-boxes-row${i === state.selected ? " selected" : ""}${isMossComplete(e) ? "" : " incomplete"}`});
             const touch = () => row.classList.toggle("incomplete", !isMossComplete(e));
-            const text = el("textarea", {class: "regional-boxes-text", rows: "1", placeholder: "The exact words to write (Enter for a new line)",
+            const text = el("textarea", {class: "regional-boxes-text", rows: wide ? "2" : "1", placeholder: "The exact words to write (Enter for a new line)",
                 oninput: (ev) => { e.text = ev.target.value; touch(); renderBoxes(); }});
             text.value = e.text || "";
+            const [textPart] = fieldParts(wide, "Exact words to write", text);
             const label = el("select", {title: "What the box holds", onchange: (ev) => {
                 e.label = ev.target.value;
-                text.style.display = e.label === "text" ? "" : "none";
+                textPart.style.display = e.label === "text" ? "" : "none";
                 touch();
                 renderBoxes();
             }}, ...MOSS_LABELS.map((k) => el("option", {value: k}, k)));
             label.value = mossLabel(e);
-            text.style.display = label.value === "text" ? "" : "none";
-            const desc = el("input", {type: "text", class: "regional-boxes-desc regional-boxes-ac", value: e.desc,
+            textPart.style.display = label.value === "text" ? "" : "none";
+            const desc = textField(wide, {class: "regional-boxes-desc regional-boxes-ac",
                 placeholder: "How it looks: a flat blue mountain, a large dark-blue uppercase title...",
-                oninput: (ev) => { e.desc = ev.target.value; touch(); renderBoxes(); }});
+                oninput: (ev) => { e.desc = ev.target.value; touch(); renderBoxes(); }}, e.desc);
             // the LoRA goes into the box's caption, inside the layout: one step of undo
             const lora = loraButton(picker, desc, (v) => {
                 remember();
@@ -2731,8 +2893,9 @@
                 placeholder: "Tags, optional: red scarf, smiling...",
                 title: "Keywords for this box, separated by commas (the item's tags): MOSS-Image follows them closely",
                 oninput: (ev) => { e.tags = mossTags(parseMeta(ev.target.value)); }});
-            row.append(swatch, el("span", {class: "regional-boxes-number"}, String(i + 1)), label, suggesting(desc), lora,
-                text, suggesting(tags),
+            row.append(swatch, el("span", {class: "regional-boxes-number"}, String(i + 1)), label,
+                ...fieldParts(wide, "Description", suggesting(desc), lora),
+                textPart, ...fieldParts(wide, "Tags, optional", suggesting(tags)),
                 el("button", {class: "secondary gradio-button", title: "Draw the box again", onclick: () => arm(i, "tgt")}, "Redraw"),
                 ...actions);
             if (e.tgt) row.append(mossCoords(e));
@@ -2766,31 +2929,33 @@
 
         // an Ideogram element: what it is (an object, or text with its exact words), how it looks, its colors, and its box on
         // the 0-1000 grid; an element read without a box (Magic Prompt writes none) has a Draw button instead
-        function ideogramRow(e, i, swatch, actions) {
+        function ideogramRow(e, i, swatch, actions, wide) {
             const row = el("div", {class: `regional-boxes-row regional-boxes-ming-row${i === state.selected ? " selected" : ""}${isIdeogramComplete(e) ? "" : " incomplete"}`});
             const touch = () => row.classList.toggle("incomplete", !isIdeogramComplete(e));
-            const text = el("textarea", {class: "regional-boxes-text", rows: "1", placeholder: "The exact words to write (Enter for a new line)",
+            const text = el("textarea", {class: "regional-boxes-text", rows: wide ? "2" : "1", placeholder: "The exact words to write (Enter for a new line)",
                 oninput: (ev) => { e.text = ev.target.value; touch(); renderBoxes(); }});
             text.value = e.text || "";
+            const [textPart] = fieldParts(wide, "Exact words to write", text);
             const label = el("select", {title: "What the element is (type): an object, or text", onchange: (ev) => {
                 e.label = ev.target.value;
-                text.style.display = e.label === "text" ? "" : "none";
+                textPart.style.display = e.label === "text" ? "" : "none";
                 touch();
                 renderBoxes();
             }}, ...IDEOGRAM_LABELS.map((k) => el("option", {value: k}, k)));
             label.value = ideogramType(e) === "text" ? "text" : "object";
-            text.style.display = label.value === "text" ? "" : "none";
-            const desc = el("input", {type: "text", class: "regional-boxes-desc regional-boxes-ac", value: e.desc,
+            textPart.style.display = label.value === "text" ? "" : "none";
+            const desc = textField(wide, {class: "regional-boxes-desc regional-boxes-ac",
                 placeholder: "How it looks: an adult woman playing a guitar, a bold red sans-serif title on the sign...",
                 title: "The element's description (desc): for text, the lettering, the material and the light",
-                oninput: (ev) => { e.desc = ev.target.value; touch(); renderBoxes(); }});
+                oninput: (ev) => { e.desc = ev.target.value; touch(); renderBoxes(); }}, e.desc);
             const lora = loraButton(picker, desc, (v) => {
                 remember();
                 desc.value = e.desc = v;
                 touch();
                 renderBoxes();
             }, ideogramLoraTitle());
-            row.append(swatch, el("span", {class: "regional-boxes-number"}, String(i + 1)), label, suggesting(desc), lora, text,
+            row.append(swatch, el("span", {class: "regional-boxes-number"}, String(i + 1)), label,
+                ...fieldParts(wide, "Description", suggesting(desc), lora), textPart,
                 el("button", {class: "secondary gradio-button", title: e.tgt ? "Draw the box again" : "Draw where it goes (optional: without a box the model places it)",
                     onclick: () => arm(i, "tgt")}, e.tgt ? "Redraw" : "Draw"),
                 ...actions, mingColorsEditor(e));
@@ -2826,7 +2991,7 @@
 
         // a Ming-Image layer: its place in the stack (first = background), what it shows, how it sits among the others and
         // its colors; the box as the layers write it on a line of its own
-        function mingRow(e, i, swatch, actions) {
+        function mingRow(e, i, swatch, actions, wide) {
             const row = el("div", {class: `regional-boxes-row regional-boxes-ming-row${i === state.selected ? " selected" : ""}${isMingComplete(e) ? "" : " incomplete"}`});
             const touch = () => row.classList.toggle("incomplete", !isMingComplete(e));
             const last = state.elements.length - 1;
@@ -2834,7 +2999,7 @@
                 disabled: i === 0, onclick: () => moveLayer(i, -1)}, "▲");
             const forward = el("button", {class: "secondary gradio-button regional-boxes-order", title: "One layer forward, toward the top",
                 disabled: i === last, onclick: () => moveLayer(i, 1)}, "▼");
-            const desc = el("textarea", {class: "regional-boxes-desc regional-boxes-ac", rows: "1",
+            const desc = el("textarea", {class: "regional-boxes-desc regional-boxes-ac", rows: wide ? "4" : "1",
                 placeholder: i === 0 ? "The bottom layer: the background, e.g. cream paper with a soft grain filling the canvas..."
                     : "What this layer shows: a person, an object, a panel, a text block (its exact words in quotes)...",
                 title: "The layer's description: Ming-Image renders quoted words exactly",
@@ -2845,7 +3010,7 @@
                 title: "How the layer sits among the others: ownership, alignment, containment, stacking, occlusion (hierarchy_and_relation)",
                 oninput: (ev) => { e.relation = ev.target.value; }});
             row.append(swatch, el("span", {class: "regional-boxes-number", title: i === 0 ? "The bottom layer" : i === last ? "The top layer" : "Layer"}, String(i + 1)),
-                back, forward, suggesting(desc), suggesting(relation),
+                back, forward, ...fieldParts(wide, "Description", suggesting(desc)), ...fieldParts(wide, "Relation, optional", suggesting(relation)),
                 el("button", {class: "secondary gradio-button", title: "Draw the box again", onclick: () => arm(i, "tgt")}, "Redraw"),
                 ...actions, mingColorsEditor(e));
             if (e.tgt) row.append(mingCoordsRow(e));
@@ -2989,7 +3154,7 @@
 
         // typing in a row, or in Meta and Canvas: one step of undo for each field, taken before its first change
         host.addEventListener("input", (ev) => {
-            if (list.contains(ev.target) || mossOptions.contains(ev.target)) remember(ev.target);
+            if (list.contains(ev.target) || inspector.contains(ev.target) || mossOptions.contains(ev.target)) remember(ev.target);
         }, true);
 
         // a copy of the box right after it, a little lower and to the right (a box from a reference keeps where it is
@@ -3084,7 +3249,7 @@
             const now = Date.now();
             if (lastTap && lastTap.i === i && now - lastTap.time < 400) {
                 lastTap = null;
-                const field = list.children[i]?.querySelector(".regional-boxes-desc");
+                const field = (workspace() ? inspector : list.children[i])?.querySelector(".regional-boxes-desc");
                 if (field) {
                     field.focus();
                     field.scrollIntoView({block: "nearest"});
@@ -3446,7 +3611,6 @@
             const bar = el("div", {class: "regional-boxes-overlay-bar"},
                 el("strong", {}, "Regional Boxes"), el("span", {class: "regional-boxes-overlay-tab"}, tab), size,
                 el("span", {class: "regional-boxes-overlay-gap"}),
-                el("button", {class: "lg primary gradio-button", title: "Write the boxes into the prompt", onclick: () => write()}, "Write to prompt"),
                 el("button", {class: "lg secondary gradio-button", title: "Back to the panel in the page (Esc)", onclick: () => closeFull()}, "✕"));
             const body = el("div", {class: "regional-boxes-overlay-body"});
             const overlay = el("div", {class: "regional-boxes-overlay", role: "dialog", "aria-label": "Regional Boxes"}, bar, body);
@@ -3455,6 +3619,7 @@
             host.classList.add("full");
             document.documentElement.classList.add("regional-boxes-locked");
             full = {overlay, placeholder, size, pushed: false};
+            arrange();
             try {
                 history.pushState({regionalBoxes: tab}, "");
                 full.pushed = true;
@@ -3470,6 +3635,7 @@
             full = null;
             host.classList.remove("full");
             placeholder.replaceWith(host);
+            arrange();
             overlay.remove();
             document.documentElement.classList.remove("regional-boxes-locked");
             if (!fromHistory && pushed && history.state && history.state.regionalBoxes === tab) history.back();
@@ -3653,7 +3819,23 @@
             refreshFormat();
             if (format() === FORMATS.pan2) pan2.fit();
         }, 1000);
-        host.closest(".gradio-accordion, .block")?.addEventListener("click", () => setTimeout(() => { fitFrame(); refreshFormat(); }, 50));
+        const refit = () => setTimeout(() => { fitFrame(); refreshFormat(); }, 50);
+        if (tabbed) {
+            // the Regional Boxes tab (an empty Extra Networks page, scripts/regional_boxes.py): the panel moves into it,
+            // after the column Forge puts the prompt in when its prompt is compact; the accordion it leaves is hidden
+            const mount = () => {
+                const pane = app.querySelector(`#${tab}_regional_boxes`);
+                if (!pane || host.parentElement === pane || host.classList.contains("full")) return;
+                pane.append(host);
+                fitFrame();
+            };
+            mount();
+            if (typeof onUiTabChange === "function") onUiTabChange(mount);
+            app.querySelector(`#${tab}_extra_tabs`)?.addEventListener("click", refit);
+        } else {
+            host.closest(".gradio-accordion, .block")?.addEventListener("click", refit);
+        }
+        arrange();
         fitFrame();
         render();
         syncFields(true);
