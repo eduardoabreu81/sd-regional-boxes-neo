@@ -1392,9 +1392,18 @@
         return joinMoss(buildPan2(model), parts);
     }
 
+    // the architecture of the UI preset called name, in lowercase: from archs (each preset's name and its architecture,
+    // lib_regional_boxes/presets.py), or the name itself when archs does not have it. Since Forge Neo's preset rewrite
+    // the dropdown shows a preset's name ("PAN 2", or one made in the Preset Editor); before it, the architecture ("pan2")
+    function presetArch(name, archs) {
+        const value = String(name || "").trim();
+        if (!value) return "";
+        return String(archs && Object.hasOwn(archs, value) ? archs[value] : value).trim().toLowerCase();
+    }
+
     // Auto: coordinates for FLUX 3, marks for Qwen-Image 2.1, layout JSON for MOSS-Image, layers for Ming-Image, a JSON
     // caption for Ideogram 4 and 4.6, a world-state caption for PAN 2,
-    // nothing for the other models
+    // nothing for the other models. preset is the UI preset's architecture (presetArch), not its name
     function resolveFormat(choice, preset, checkpoint) {
         if ([FORMATS.coords, FORMATS.marks, FORMATS.moss, FORMATS.ming, FORMATS.ideogram, FORMATS.pan2].includes(choice)) return choice;
         const loaded = `${preset || ""} ${checkpoint || ""}`;
@@ -1418,7 +1427,7 @@
         snapTargets, snapMove, snapPoint, clampView, zoomView,
         cardPrompt, hasNetwork, toggleNetwork,
         PAN2_CAMERA, pan2Id, pan2Duration, pan2Range, parsePan2Range, newPan2, pan2Object, buildPan2, parsePan2, pan2Parts, pan2Extra, readPan2,
-        fitPan2, checkPan2, writePan2, resolveFormat};
+        fitPan2, checkPan2, writePan2, presetArch, resolveFormat};
     if (typeof module !== "undefined" && module.exports) {
         module.exports = api;
         return;
@@ -1426,6 +1435,29 @@
     window.RegionalBoxes = api;
 
     // ---- the panel ----
+
+    // each UI preset's architecture by its name (GET regional-boxes/v1/preset-archs), loaded with the page; empty on a
+    // Forge Neo from before the preset rewrite, where the dropdown shows the architecture. A name it does not have, while
+    // it has others, is a preset added since: the map is asked for again, once for that name
+    let presetArchs = {};
+    const presetArchsAsked = new Set();
+    function loadPresetArchs(name = null) {
+        if (name !== null) {
+            if (presetArchsAsked.has(name)) return;
+            presetArchsAsked.add(name);
+        }
+        fetch("regional-boxes/v1/preset-archs")
+            .then((response) => (response.ok ? response.json() : null))
+            .then((data) => {
+                if (data && typeof data === "object" && !Array.isArray(data)) presetArchs = data;
+            })
+            .catch(() => {});
+    }
+    function currentPresetArch() {
+        const name = gradioApp().querySelector("#forge_ui_preset input")?.value?.trim() || "";
+        if (name && Object.keys(presetArchs).length && !Object.hasOwn(presetArchs, name)) loadPresetArchs(name);
+        return presetArch(name, presetArchs);
+    }
 
     const LABELS = {place: "place", add: "add new", ref: "from reference", remove: "remove"};
     const FORMAT_LABELS = {auto: "Auto (by the loaded model)", coords: "FLUX 3 Image Klein (coordinates in the prompt)", marks: "Qwen-Image 2.1 (marks on the picture)",
@@ -2331,8 +2363,7 @@
 
         const prompt = () => app.querySelector(`#${tab}_prompt textarea`);
         const dataBox = () => app.querySelector(`#regional_boxes_${tab}_data textarea`);
-        const format = () => resolveFormat(state.format,
-            app.querySelector("#forge_ui_preset input")?.value, app.querySelector("#setting_sd_model_checkpoint input")?.value);
+        const format = () => resolveFormat(state.format, currentPresetArch(), app.querySelector("#setting_sd_model_checkpoint input")?.value);
 
         // PAN 2: the timeline takes the frame's place; the clip's length is Forge's Frames (the batch size slider)
         const pan2 = createPan2Editor({
@@ -3842,6 +3873,7 @@
     }
 
     onUiLoaded(() => {
+        loadPresetArchs();
         gradioApp().querySelectorAll(".regional-boxes[data-tab]").forEach((host) => {
             if (!host.dataset.ready) {
                 host.dataset.ready = "1";

@@ -767,6 +767,26 @@ const tests = {
         assert.equal(R.resolveFormat("pan2", "moss", ""), "pan2");
         assert.equal(R.resolveFormat("coords", "qwen21", ""), "coords");
     },
+    "auto: the UI preset's architecture, by its name on Forge Neo's preset system and as it is on an older Forge Neo"() {
+        // the map lib_regional_boxes/presets.py serves (names as Forge Neo and the model extensions ship them, one of the
+        // user's own from the Preset Editor)
+        const archs = {"FLUX.3 Image": "flux3", "Qwen-Image-2.1": "qwen21", "Moss-Image": "moss", "My Posters": "moss",
+            "Ming-Image": "ming", "Ideogram": "ideogram", "PAN 2": "pan2", "SDXL": "xl"};
+        for (const [name, format] of [["FLUX.3 Image", "coords"], ["Qwen-Image-2.1", "marks"], ["Moss-Image", "moss"],
+            ["My Posters", "moss"], ["Ming-Image", "ming"], ["Ideogram", "ideogram"], ["PAN 2", "pan2"], ["SDXL", "none"]]) {
+            assert.equal(R.resolveFormat("auto", R.presetArch(name, archs), "anything.safetensors"), format, name);
+        }
+        assert.equal(R.presetArch(" PAN 2 ", archs), "pan2");
+        // an older Forge Neo (empty map) or a map that did not load: the value is the architecture
+        for (const [arch, format] of [["flux3", "coords"], ["qwen21", "marks"], ["moss", "moss"], ["ming", "ming"],
+            ["ideogram", "ideogram"], ["pan2", "pan2"], ["xl", "none"]]) {
+            assert.equal(R.resolveFormat("auto", R.presetArch(arch, {}), "anything.safetensors"), format, arch);
+            assert.equal(R.presetArch(arch, null), arch);
+        }
+        assert.equal(R.presetArch("toString", {}), "tostring");
+        assert.equal(R.presetArch(undefined, archs), "");
+        assert.equal(R.presetArch("", archs), "");
+    },
 
     "Ideogram: the boxes become Ideogram's JSON caption, keys in the trained order, boxes on the 0-1000 grid": () => {
         const els = [
