@@ -8,7 +8,7 @@
 
 [![Forge Neo](https://img.shields.io/badge/Forge-Neo-blue)](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo)
 [![Gradio](https://img.shields.io/badge/Gradio-4.40.0-orange)](https://gradio.app/)
-[![Version](https://img.shields.io/badge/Version-0.7.0-brightgreen)](https://github.com/eduardoabreu81/sd-regional-boxes-neo)
+[![Version](https://img.shields.io/badge/Version-0.8.0-brightgreen)](https://github.com/eduardoabreu81/sd-regional-boxes-neo)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-green.svg)](LICENSE)
 
 > **Extension for [Stable Diffusion WebUI Forge - Neo](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo)**
@@ -37,6 +37,15 @@ For the **PAN 2** video model, the panel becomes a **timeline of the clip**: lay
 ---
 
 ## 🆕 What's New
+
+### v0.8.0 - Workspace Tab
+
+- **A tab of its own** - Settings → Regional Boxes → *Where the panel is*: **Tab** puts the panel in a **Regional Boxes** tab next to Lora and JSON Builder (Reload UI after the change); **Accordion**, the default, keeps it where it was
+- **Workspace layout** - in the tab and in **⛶ Full screen**: a toolbar over a large frame, and beside it the **Scene**, the **Boxes** one line each and the **selected box** with all its fields
+- **Room to describe** - the selected box shows every field under its caption, the description on several lines; what you type shows at once in its line of the list
+- **+ Add box** - a new box in the middle of the picture, selected, to place and describe from the list
+- **Toolbar toggles** - Guides, Snap, Hide boxes and Last picture as buttons that stay pressed while on; Clear, Read and **Write to prompt** together at the right
+- The parts of the side column fold with a click on their title; PAN 2's timeline takes the whole width; on a phone the frame stays on top and the column goes under it
 
 ### v0.7.0 - Ideogram JSON Captions
 
