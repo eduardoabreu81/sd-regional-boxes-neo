@@ -8,7 +8,7 @@
 
 [![Forge Neo](https://img.shields.io/badge/Forge-Neo-blue)](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo)
 [![Gradio](https://img.shields.io/badge/Gradio-4.40.0-orange)](https://gradio.app/)
-[![Version](https://img.shields.io/badge/Version-0.8.2-brightgreen)](https://github.com/eduardoabreu81/sd-regional-boxes-neo)
+[![Version](https://img.shields.io/badge/Version-0.9.0-brightgreen)](https://github.com/eduardoabreu81/sd-regional-boxes-neo)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-green.svg)](LICENSE)
 
 > **Extension for [Stable Diffusion WebUI Forge - Neo](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo)**
@@ -37,6 +37,15 @@ For the **PAN 2** video model, the panel becomes a **timeline of the clip**: lay
 ---
 
 ## 🆕 What's New
+
+### v0.9.0 - Labels, Growing Fields and a Full Clear
+
+Asked for in [#2](https://github.com/eduardoabreu81/sd-regional-boxes-neo/issues/2):
+
+- **Labels** - what the boxes' tags show on the frame: **Words** (as before), **Numbers** only, or **None**, just the boxes' lines, with the selected box keeping its tag so it can still be moved; the browser remembers the choice
+- **Descriptions grow as you type** - in the accordion, each box's description, and Scene, Background, Style and Lighting, grow to a few lines with their words instead of staying on one line; drag a field's corner to make it taller. In the tab and in **⛶ Full screen**, the selected box still gets a large field of its own
+- **Clear empties the whole panel** - the boxes, and Scene, Background, Style, Lighting, the Additional prompt, Meta and Canvas; the prompt stays as it is, and **↶ Undo** brings it all back
+- **↶ Undo** now also covers typing in Scene, Background, Style, Lighting and the Additional prompt
 
 ### v0.8.2 - Forge Neo's New Presets
 
@@ -266,7 +275,9 @@ For the **PAN 2** video model, the panel becomes a **timeline of the clip**: lay
 - **⛶ Full screen** opens the panel over the whole window, with a bigger frame; Esc or ✕ (or Back on a phone) puts it back
 - **Zoom** with Ctrl + wheel, two fingers or **− 100% +**, and move around with the middle button, Space + drag or two fingers; **100%** shows the whole picture again
 - **Snap** draws a box's edges and middle to the picture's edges and middle, the guides and the other boxes; hold **Alt** to place it freely
-- **↶ Undo** and **↷ Redo** (Ctrl+Z, Ctrl+Y) for drawing, moving, resizing, deleting and the fields of each box
+- **↶ Undo** and **↷ Redo** (Ctrl+Z, Ctrl+Y) for drawing, moving, resizing, deleting, the fields of each box and the fields over them
+- **Labels** shows the boxes' words, only their numbers, or none (just their lines; the selected box keeps its tag)
+- **Clear** empties the boxes and every field of the panel; **↶ Undo** brings them back
 - Resize the selected box by its corners or sides; hold **Shift** to keep its shape
 - **⧉** duplicates a box (Ctrl+D); Delete removes it, Esc lets it go, the arrow keys move it one step (ten with Shift)
 - Double-click a box to jump to its description
