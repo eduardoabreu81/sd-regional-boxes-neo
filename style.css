@@ -154,6 +154,11 @@
     opacity: 1;
 }
 
+/* Labels: None - only the boxes' lines; the selected box keeps its tag, to move it */
+.regional-boxes-frame.labels-none .regional-boxes-box:not(.selected) span.regional-boxes-tag {
+    display: none;
+}
+
 .regional-boxes-box {
     position: absolute;
     box-sizing: border-box;
@@ -443,6 +448,23 @@
     min-width: 12em;
     min-height: 1.6em;
     resize: vertical;
+}
+
+/* a field that grows with its words up to a few lines, then scrolls (growField does it where field-sizing is missing);
+   the handle at its corner still makes it taller by hand */
+textarea.regional-boxes-grow {
+    field-sizing: content;
+    max-height: 10lh;
+    overflow-y: auto;
+}
+
+/* empty, it keeps its rows: the long placeholder would make it grow */
+textarea.regional-boxes-grow:placeholder-shown {
+    field-sizing: fixed;
+}
+
+.regional-boxes-scene textarea.regional-boxes-grow {
+    min-height: calc(2lh + 6px);
 }
 
 .regional-boxes-row input.regional-boxes-relation {

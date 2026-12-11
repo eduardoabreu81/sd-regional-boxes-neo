@@ -1486,11 +1486,25 @@
         return [el("span", {class: "regional-boxes-long"}, long), el("span", {class: "regional-boxes-short"}, short)];
     }
 
-    // a describing field: one line in a row of the accordion's list, a few lines in the workspace's selected box
+    // a describing field: a line in a row of the accordion's list that grows with its words (see growField), a few
+    // lines in the workspace's selected box
     function textField(wide, attrs, value) {
-        const node = wide ? el("textarea", {...attrs, rows: "4"}) : el("input", {type: "text", ...attrs});
+        const node = wide ? el("textarea", {...attrs, rows: "4"})
+            : el("textarea", {...attrs, rows: "1", class: `${attrs.class || ""} regional-boxes-grow`.trim()});
         node.value = value || "";
         return node;
+    }
+
+    // a field that grows with its words up to a few lines, then scrolls: CSS field-sizing where the browser has it,
+    // else its height follows its text as it is typed or focused
+    const GROWS_BY_CSS = typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("field-sizing", "content");
+
+    function growField(node) {
+        if (GROWS_BY_CSS || !node || !node.classList || !node.classList.contains("regional-boxes-grow") || !node.offsetParent) return;
+        node.style.height = "auto";
+        if (!node.value) return;
+        const max = parseFloat(getComputedStyle(node).maxHeight) || Infinity;
+        node.style.height = `${Math.min(node.scrollHeight + 2, max)}px`;
     }
 
     // a field of a row as it goes into the row: in the selected box of the workspace (wide), under a caption of its own
@@ -1538,6 +1552,19 @@
             return saved >= 0 && saved <= 100 ? saved : 75;
         } catch (e) {
             return 75;
+        }
+    }
+
+    const BOX_LABELS_KEY = "regional-boxes-labels";
+    // what the boxes' tags show on the frame: their words, only their number, or nothing but the selected box's
+    const BOX_LABELS = {words: "Words", number: "Numbers", none: "None"};
+
+    function savedBoxLabels() {
+        try {
+            const saved = localStorage.getItem(BOX_LABELS_KEY);
+            return saved in BOX_LABELS ? saved : "words";
+        } catch (e) {
+            return "words";
         }
     }
 
@@ -2223,9 +2250,11 @@
         // which: the selected element's box the arrow keys move ("tgt", or "src" where it is in a reference)
         // guides: the composition guides over the frame (a key of GUIDES), remembered by the browser
         // snap: the boxes snap to the lines while drawn, moved or resized (Alt leaves them free), remembered by the browser
+        // labels: what the boxes' tags show (a key of BOX_LABELS), remembered by the browser
         const state = {elements: [], selected: -1, armed: null, counter: 0, format: FORMATS.auto, draw: true,
             meta: "", canvas: "single", written: null, note: "", alert: "", caption: "", extra: "", style: "", lighting: "", background: "",
-            edited: {caption: false, extra: false, style: false, lighting: false, background: false}, last: true, hidden: false, which: "tgt", guides: savedGuides(), snap: savedSnap()};
+            edited: {caption: false, extra: false, style: false, lighting: false, background: false}, last: true, hidden: false, which: "tgt",
+            guides: savedGuides(), snap: savedSnap(), labels: savedBoxLabels()};
         let listedSize = "";
         const history = createHistory();
 
@@ -2256,6 +2285,15 @@
         }}, ...Object.keys(GUIDE_LABELS).map((k) => el("option", {value: k}, GUIDE_LABELS[k])));
         guideSelect.value = state.guides;
         const guideLabel = el("label", {class: "regional-boxes-draw"}, "Guides ", guideSelect);
+        const labelsSelect = el("select", {title: "What the boxes' tags show on the frame: their words, only their number, "
+            + "or none (the selected box keeps its tag, to move it). The boxes' lines stay", onchange: (ev) => {
+            state.labels = ev.target.value;
+            keep(BOX_LABELS_KEY, state.labels);
+            showLabels();
+            renderBoxes();
+        }}, ...Object.keys(BOX_LABELS).map((k) => el("option", {value: k}, BOX_LABELS[k])));
+        labelsSelect.value = state.labels;
+        const labelsLabel = el("label", {class: "regional-boxes-draw"}, "Labels ", labelsSelect);
         const snapToggle = el("input", {type: "checkbox", checked: state.snap, onchange: (ev) => {
             state.snap = ev.target.checked;
             keep(SNAP_KEY, state.snap ? "on" : "off");
@@ -2286,8 +2324,8 @@
             }}, "⇅ W×H");
         const formatText = el("span", {}, "Format ");
         const top = el("div", {class: "regional-boxes-top"}, fullButton, formatText, formatSelect, resolved, tab === "img2img" ? drawLabel : lastLabel,
-            hideLabel, guideLabel, snapLabel, pictureLabel, swapButton, mossOptions);
-        const sceneInput = el("textarea", {class: "regional-boxes-scene-text regional-boxes-ac", rows: "2",
+            hideLabel, labelsLabel, guideLabel, snapLabel, pictureLabel, swapButton, mossOptions);
+        const sceneInput = el("textarea", {class: "regional-boxes-scene-text regional-boxes-ac regional-boxes-grow", rows: "2",
             placeholder: "The whole picture in a sentence or two: who is there, doing what, where, in what light...",
             title: "The scene, the layout's caption (summary.caption)",
             oninput: (ev) => { state.caption = ev.target.value; state.edited.caption = true; state.alert = ""; checkSize(); }});
@@ -2295,19 +2333,19 @@
             title: "Written after the layout, outside it: LoRA tags, trigger words or any other words",
             oninput: (ev) => { state.extra = ev.target.value; state.edited.extra = true; }});
         const picker = createLoraPicker(app, tab, host);
-        const extraLora = loraButton(picker, extraInput, (v) => { extraInput.value = state.extra = v; state.edited.extra = true; },
+        const extraLora = loraButton(picker, extraInput, (v) => { remember(); extraInput.value = state.extra = v; state.edited.extra = true; },
             "Add a LoRA from Forge's Lora tab, with its weight and trigger words: after the layout, it acts on the whole picture");
         // Ming-Image's canvas settings: the look of the whole picture and its light (the aspect ratio comes from Width x Height)
-        const styleInput = el("textarea", {class: "regional-boxes-scene-text regional-boxes-ac", rows: "2",
+        const styleInput = el("textarea", {class: "regional-boxes-scene-text regional-boxes-ac regional-boxes-grow", rows: "2",
             placeholder: "The whole picture: medium, style, composition, camera... (a plain prompt typed instead of the layers lands here)",
             title: "The picture's style and composition (canvas_settings.image_style)",
             oninput: (ev) => { state.style = ev.target.value; state.edited.style = true; state.alert = ""; checkSize(); }});
-        const lightingInput = el("textarea", {class: "regional-boxes-scene-text regional-boxes-ac", rows: "2",
+        const lightingInput = el("textarea", {class: "regional-boxes-scene-text regional-boxes-ac regional-boxes-grow", rows: "2",
             placeholder: "Soft diffuse daylight from the left, warm and even...",
             title: "The light over the whole picture (canvas_settings.ambient_lighting)",
             oninput: (ev) => { state.lighting = ev.target.value; state.edited.lighting = true; }});
         // Ideogram's background: the scene shell behind the boxes (compositional_deconstruction.background)
-        const backgroundInput = el("textarea", {class: "regional-boxes-scene-text regional-boxes-ac", rows: "2",
+        const backgroundInput = el("textarea", {class: "regional-boxes-scene-text regional-boxes-ac regional-boxes-grow", rows: "2",
             placeholder: "What fills the picture behind the boxes: a white paper background, a sunlit street with stone walls...",
             title: "The background of the whole picture, behind the boxes (compositional_deconstruction.background)",
             oninput: (ev) => { state.background = ev.target.value; state.edited.background = true; state.alert = ""; checkSize(); }});
@@ -2343,10 +2381,11 @@
         const list = el("div", {class: "regional-boxes-list"});
         const readButton = el("button", {class: "lg secondary gradio-button", onclick: () => read()}, "Read from prompt");
         const writeButton = el("button", {class: "lg secondary gradio-button", onclick: () => write()}, "Write to prompt");
-        const undoButton = el("button", {class: "lg secondary gradio-button", title: "Undo the last change to the boxes (Ctrl+Z)",
+        const undoButton = el("button", {class: "lg secondary gradio-button", title: "Undo the last change to the boxes or the fields (Ctrl+Z)",
             onclick: () => undo()}, "↶ Undo");
         const redoButton = el("button", {class: "lg secondary gradio-button", title: "Redo it (Ctrl+Y)", onclick: () => redo()}, "↷ Redo");
-        const clearButton = el("button", {class: "lg secondary gradio-button", title: "Delete every box", onclick: () => clear()}, "Clear");
+        const clearButton = el("button", {class: "lg secondary gradio-button", title: "Empty the panel: every box, and Scene, Background, Style, Lighting, the Additional prompt, Meta and Canvas "
+            + "(the prompt stays as it is; ↶ Undo brings them back)", onclick: () => clear()}, "Clear");
         const buttons = el("div", {class: "regional-boxes-buttons"}, writeButton, readButton, clearButton, undoButton, redoButton);
         host.append(top, sceneRow, hint, warning, frame, list, buttons);
 
@@ -2360,6 +2399,9 @@
                 // not set up yet: the next focus tries again
             }
         });
+
+        // the fields that grow with their words, where the browser has no CSS field-sizing (see growField)
+        for (const type of ["input", "focusin"]) host.addEventListener(type, (ev) => growField(ev.target));
 
         const prompt = () => app.querySelector(`#${tab}_prompt textarea`);
         const dataBox = () => app.querySelector(`#regional_boxes_${tab}_data textarea`);
@@ -2420,7 +2462,7 @@
             if (workspace()) {
                 host.classList.add("workspace");
                 bar.replaceChildren(formatText, formatSelect, resolved, barSep(), sizeText, swapButton, barSep(), undoButton, redoButton, barSep(),
-                    guideLabel, snapLabel, hideLabel, shown, pictureLabel, barActions);
+                    guideLabel, snapLabel, hideLabel, labelsLabel, shown, pictureLabel, barActions);
                 barActions.replaceChildren(clearButton, readButton, writeButton, fullButton);
                 sceneSection.body.replaceChildren(sceneRow, mossOptions);
                 boxesSection.body.replaceChildren(list);
@@ -2430,7 +2472,7 @@
                 host.prepend(bar, grid);
             } else {
                 host.classList.remove("workspace");
-                top.replaceChildren(fullButton, formatText, formatSelect, resolved, shown, hideLabel, guideLabel, snapLabel, pictureLabel, swapButton, mossOptions);
+                top.replaceChildren(fullButton, formatText, formatSelect, resolved, shown, hideLabel, labelsLabel, guideLabel, snapLabel, pictureLabel, swapButton, mossOptions);
                 buttons.replaceChildren(writeButton, readButton, clearButton, undoButton, redoButton);
                 host.prepend(top, sceneRow, hint, warning, pan2.node, frame, list, buttons);
                 bar.remove();
@@ -2670,6 +2712,12 @@
             pictureLabel.style.display = format() !== FORMATS.pan2 && frame.classList.contains("has-picture") ? "" : "none";
         }
 
+        // Labels: None hides every tag but the selected box's (CSS); PAN 2 has no boxes to label
+        function showLabels() {
+            frame.classList.toggle("labels-none", state.labels === "none");
+            labelsLabel.style.display = format() !== FORMATS.pan2 ? "" : "none";
+        }
+
         // Forge's own switchWidthHeight when it is there, else the same by hand: both fields, then an input event each
         function swapSize() {
             if (typeof window.switchWidthHeight === "function") {
@@ -2760,7 +2808,9 @@
                         : (which === "tgt" && e.kind === KINDS.remove) || (which === "src" && (e.kind === KINDS.place || e.kind === KINDS.add));
                     if (!b || hidden) continue;
                     const [t, l, bo, r] = normBox(b);
-                    const label = marks ? colorName(e) : moss ? mossTag(e, i) : ming ? mingTag(e, i) : ideogram ? ideogramTag(e, i)
+                    // Labels: Numbers keeps only the number of a tag that shows the box's words
+                    const words = state.labels === "words";
+                    const label = marks ? colorName(e) : moss || ming || ideogram ? (words ? (moss ? mossTag : ming ? mingTag : ideogramTag)(e, i) : String(i + 1))
                         : which === "src" ? `${e.id} (from)` : e.id;
                     // the name tag moves the box and the handles of the selected box (corners and sides) resize it; the
                     // rest of the box stays free, so a box can be drawn inside another
@@ -3030,7 +3080,7 @@
                 disabled: i === 0, onclick: () => moveLayer(i, -1)}, "▲");
             const forward = el("button", {class: "secondary gradio-button regional-boxes-order", title: "One layer forward, toward the top",
                 disabled: i === last, onclick: () => moveLayer(i, 1)}, "▼");
-            const desc = el("textarea", {class: "regional-boxes-desc regional-boxes-ac", rows: wide ? "4" : "1",
+            const desc = el("textarea", {class: `regional-boxes-desc regional-boxes-ac${wide ? "" : " regional-boxes-grow"}`, rows: wide ? "4" : "1",
                 placeholder: i === 0 ? "The bottom layer: the background, e.g. cream paper with a soft grain filling the canvas..."
                     : "What this layer shows: a person, an object, a panel, a text block (its exact words in quotes)...",
                 title: "The layer's description: Ming-Image renders quoted words exactly",
@@ -3140,6 +3190,7 @@
         function render() {
             shown = format();
             if (shown === FORMATS.pan2) pan2.fit();
+            showLabels();
             renderBoxes();
             renderList();
             updateHint();
@@ -3148,11 +3199,26 @@
             showHistory();
         }
 
-        // ---- undo and redo: the boxes, their rows, and MOSS-Image's Meta and Canvas ----
+        // ---- undo and redo: the boxes, their rows, MOSS-Image's Meta and Canvas, and the fields over the boxes (Scene,
+        // Background, Style, Lighting, the Additional prompt) ----
 
         function snapshot() {
             return {elements: JSON.parse(JSON.stringify(state.elements)), selected: state.selected, counter: state.counter,
-                which: state.which, meta: state.meta, canvas: state.canvas};
+                which: state.which, meta: state.meta, canvas: state.canvas, ...sceneFields()};
+        }
+
+        // the fields over the boxes, and which of them were typed into (the others follow the prompt, see syncFields)
+        function sceneFields() {
+            return {caption: state.caption, extra: state.extra, style: state.style, lighting: state.lighting,
+                background: state.background, edited: {...state.edited}};
+        }
+
+        function showSceneFields() {
+            sceneInput.value = state.caption;
+            extraInput.value = state.extra;
+            styleInput.value = state.style;
+            lightingInput.value = state.lighting;
+            backgroundInput.value = state.background;
         }
 
         // before a change: key joins it to the change just before with the same key (see createHistory)
@@ -3164,9 +3230,10 @@
         function restore(saved) {
             if (!saved) return;
             if (held) held = null;
-            Object.assign(state, saved, {armed: null});
+            Object.assign(state, saved, {armed: null, edited: {...state.edited, ...saved.edited}});
             metaInput.value = state.meta;
             canvasSelect.value = state.canvas;
+            showSceneFields();
             render();
         }
 
@@ -3183,9 +3250,11 @@
             redoButton.disabled = !history.canRedo;
         }
 
-        // typing in a row, or in Meta and Canvas: one step of undo for each field, taken before its first change
+        // typing in a row, in Meta and Canvas or in the fields over the boxes: one step of undo for each field, taken
+        // before its first change
         host.addEventListener("input", (ev) => {
-            if (list.contains(ev.target) || inspector.contains(ev.target) || mossOptions.contains(ev.target)) remember(ev.target);
+            if (list.contains(ev.target) || inspector.contains(ev.target) || mossOptions.contains(ev.target)
+                || sceneRow.contains(ev.target)) remember(ev.target);
         }, true);
 
         // a copy of the box right after it, a little lower and to the right (a box from a reference keeps where it is
@@ -3320,10 +3389,18 @@
                 checkSize();
                 return;
             }
-            if (state.elements.length) remember();
+            // every box and every field over them, as one step of undo; the emptied fields count as typed into, so the
+            // layout still in the prompt does not fill them again (Read from prompt does)
+            const fields = [state.caption, state.extra, state.style, state.lighting, state.background, state.meta];
+            if (state.elements.length || fields.some((v) => v) || state.canvas !== "single") remember();
             state.elements = [];
             state.selected = -1;
             state.armed = null;
+            Object.assign(state, {caption: "", extra: "", style: "", lighting: "", background: "", meta: "", canvas: "single", alert: "",
+                edited: {caption: true, extra: true, style: true, lighting: true, background: true}});
+            metaInput.value = state.meta;
+            canvasSelect.value = state.canvas;
+            showSceneFields();
             render();
         }
 
