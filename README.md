@@ -8,7 +8,7 @@
 
 [![Forge Neo](https://img.shields.io/badge/Forge-Neo-blue)](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo)
 [![Gradio](https://img.shields.io/badge/Gradio-4.40.0-orange)](https://gradio.app/)
-[![Version](https://img.shields.io/badge/Version-0.9.0-brightgreen)](https://github.com/eduardoabreu81/sd-regional-boxes-neo)
+[![Version](https://img.shields.io/badge/Version-0.9.1-brightgreen)](https://github.com/eduardoabreu81/sd-regional-boxes-neo)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-green.svg)](LICENSE)
 
 > **Extension for [Stable Diffusion WebUI Forge - Neo](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo)**
@@ -37,6 +37,10 @@ For the **PAN 2** video model, the panel becomes a **timeline of the clip**: lay
 ---
 
 ## 🆕 What's New
+
+### v0.9.1 - reForge Support
+
+- **Runs on reForge (Gradio 6)** - the Regional Boxes panel loads when its accordion is opened, in txt2img and img2img; Forge Neo is unchanged
 
 ### v0.9.0 - Labels, Growing Fields and a Full Clear
 
