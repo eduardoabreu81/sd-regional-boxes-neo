@@ -9,7 +9,7 @@
 [![Forge Neo](https://img.shields.io/badge/Forge-Neo-blue)](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo)
 [![reForge](https://img.shields.io/badge/reForge-Gradio_6-blue)](https://github.com/Panchovix/stable-diffusion-webui-reForge)
 [![Gradio](https://img.shields.io/badge/Gradio-4.40_%7C_6-orange)](https://gradio.app/)
-[![Version](https://img.shields.io/badge/Version-0.10.0-brightgreen)](https://github.com/eduardoabreu81/sd-regional-boxes-neo)
+[![Version](https://img.shields.io/badge/Version-0.10.1-brightgreen)](https://github.com/eduardoabreu81/sd-regional-boxes-neo)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-green.svg)](LICENSE)
 
 > **Extension for [Stable Diffusion WebUI Forge - Neo](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo) and [reForge](https://github.com/Panchovix/stable-diffusion-webui-reForge)**
@@ -38,6 +38,11 @@ For the **PAN 2** video model, the panel becomes a **timeline of the clip**: lay
 ---
 
 ## 🆕 What's New
+
+### v0.10.1 - Quieter reForge Console
+
+- **No "not verified with third-party scripts" notice for Regional Boxes on reForge** - reForge named it on every generation of a family it has not verified; Regional Boxes only writes the prompt (and draws the marks for Qwen-Image 2.1), so it runs the same on every model
+- Forge Neo works as before
 
 ### v0.10.0 - Marks On Image On reForge
 
