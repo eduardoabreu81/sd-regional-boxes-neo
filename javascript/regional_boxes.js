@@ -3920,11 +3920,20 @@
             checkSize();
         });
         dynamicPrompts()?.addEventListener("change", checkSize);
-        if (tab === "img2img") {
-            // "Resize to" / "Resize by", the scale and the input picture all change the size Forge's preview shows
-            app.querySelector("#img2img_tabs_resize")?.addEventListener("click", () => setTimeout(fitFrame, 100));
+        // "Resize to" / "Resize by", the scale and the input picture all change the size Forge's preview shows. Gradio 6
+        // (reForge) builds the "Resize by" tab, preview included, only once it is opened: the preview is watched from
+        // whenever it is there, and again if Gradio builds a new one
+        let watchedPreview = null;
+        function watchPreview() {
             const preview = app.querySelector("#img2img_scale_resolution_preview");
-            if (preview) new MutationObserver(() => fitFrame()).observe(preview, {childList: true, subtree: true, characterData: true});
+            if (!preview || preview === watchedPreview) return;
+            watchedPreview = preview;
+            new MutationObserver(() => fitFrame()).observe(preview, {childList: true, subtree: true, characterData: true});
+            fitFrame();
+        }
+        if (tab === "img2img") {
+            app.querySelector("#img2img_tabs_resize")?.addEventListener("click", () => setTimeout(() => { watchPreview(); fitFrame(); }, 100));
+            watchPreview();
         } else {
             // a new picture, or another one picked in the gallery
             const gallery = app.querySelector("#txt2img_gallery");
@@ -3951,6 +3960,7 @@
             if (format() === FORMATS.pan2) pan2.fit();
             // a picture put in or taken out of reForge's Reference 1, or the field gone with the model
             if (format() === FORMATS.marks) showBackground();
+            if (tab === "img2img") watchPreview();
         }, 1000);
         const refit = () => setTimeout(() => { fitFrame(); refreshFormat(); }, 50);
         if (tabbed) {
