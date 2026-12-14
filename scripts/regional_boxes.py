@@ -1,8 +1,9 @@
 # Regional Boxes for Forge Neo
 # Entry point: the Regional Boxes panel in txt2img and img2img. The panel itself runs in the browser
-# (javascript/regional_boxes.js) and writes the prompt; the script draws the boxes into the img2img input when the
-# panel is in "Marks on image" mode and the loaded model is Qwen-Image 2.1, and moves the Styles picked into the caption
-# of a MOSS-Image layout. Nothing of Forge Neo is patched.
+# (javascript/regional_boxes.js) and writes the prompt; the script draws the boxes into the picture Qwen-Image 2.1 edits
+# when the panel is in "Marks on image" mode (on Forge Neo the img2img input, on reForge the first of its "Reference
+# images"), and moves the Styles picked into the caption of a MOSS-Image layout. Nothing of Forge Neo or reForge is
+# patched.
 #
 # Where the panel is (Settings > Regional Boxes): in its accordion, or in a tab of its own next to Lora and JSON
 # Builder, laid out as a workspace. The tab is an empty Extra Networks page, as Forge Neo's JSON Builder makes its own;
@@ -117,6 +118,20 @@ class RegionalBoxesScript(scripts.Script):
                 setattr(p, attr, [styles.apply_negative_styles_to_prompt(v, names) for v in value])
         p.styles = []
         p.extra_generation_params["Regional boxes styles"] = ", ".join(names)
+
+    def process(self, p, data="", *args, **kwargs):
+        # reForge: Qwen-Image 2.1 edits the first picture of the "Reference images" field (its Family script fills
+        # p.reference_images before any script runs, and turns them into pixels only when sampling starts); the model is
+        # loaded by now. A copy with the marks takes its place for this generation, the field keeps the picture as it is
+        boxes = marks.parse(data)
+        references = getattr(p, "reference_images", None)
+        if not boxes or not references or not marks.is_reforge_qwen21(getattr(p, "sd_model", None)):
+            return
+        picture = marks.as_picture(references[0])
+        if picture is None:
+            return
+        p.reference_images = [marks.draw(picture, boxes), *references[1:]]
+        p.extra_generation_params[INFOTEXT] = f"marks ({marks.describe(boxes)})"
 
     def before_process_init_images(self, p, pp, data="", *args, **kwargs):
         # img2img only, once the model is loaded (before_process runs before Forge loads a newly picked checkpoint) and

@@ -1,6 +1,7 @@
 # Regional Boxes for Forge Neo
 # The marks drawn into the img2img input, from the panel's payload, and the panel's JS through Node.
 
+import io
 import json
 import shutil
 import subprocess
@@ -32,6 +33,28 @@ class TestParse(unittest.TestCase):
 
     def test_clamps_to_the_grid(self):
         self.assertEqual(marks.parse(payload([("blue", [-5, 0, 1200, 1000])])), [("blue", (0, 0, 1000, 1000))])
+
+
+class TestReForge(unittest.TestCase):
+    def test_family_names_the_model(self):
+        family = lambda name: type("Family", (), {"name": name})()
+        model = lambda name: type("Model", (), {"family": family(name)})()
+        self.assertTrue(marks.is_reforge_qwen21(model("QwenImage21")))
+        for other in (model("QwenImage"), model("Flux3"), None, object()):
+            self.assertFalse(marks.is_reforge_qwen21(other))
+        # Forge Neo's check stays on its engines: a reForge model is not drawn on in img2img
+        self.assertFalse(marks.is_qwen21(model("QwenImage21")))
+
+    def test_reference_pictures_as_reforge_holds_them(self):
+        image = Image.new("RGB", (40, 20), (10, 20, 30))
+        same = marks.as_picture(image)
+        self.assertEqual((same.size, same.getpixel((0, 0))), ((40, 20), (10, 20, 30)))
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG")
+        read = marks.as_picture(buffer.getvalue())
+        self.assertEqual((read.size, read.getpixel((0, 0))), ((40, 20), (10, 20, 30)))
+        for unreadable in (None, "not a picture", b"not a picture"):
+            self.assertIsNone(marks.as_picture(unreadable))
 
 
 class TestDraw(unittest.TestCase):

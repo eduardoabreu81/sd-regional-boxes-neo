@@ -4,7 +4,8 @@
 //   Coordinates (FLUX 3 Image Klein): a JSON list at the end of the prompt (Black Forest Labs' bounding box guide)
 //     layout:    {"id", "bbox": [top, left, bottom, right], "desc"}
 //     box edit:  {"id", "from": "target" | "ref_image_N", "src_bbox", "tgt_bbox" (null removes), "desc"}
-//   Marks on image (Qwen-Image 2.1): the boxes drawn into the img2img input in named colors
+//   Marks on image (Qwen-Image 2.1): the boxes drawn in named colors into the picture it edits: the img2img input on
+//   Forge Neo, the first of the "Reference images" on reForge
 //     (scripts/regional_boxes.py), and a note per box in the prompt: "Inside the red box: ...".
 //   Layout JSON (MOSS-Image): the whole prompt becomes OpenMOSS's layout, the prompt's text as the scene caption
 //     {"summary", "items": [{"label", "caption", "text", "bbox"}]}, boxes in pixels from the picture's center.
@@ -2323,7 +2324,7 @@
                 swapSize();
             }}, "⇅ W×H");
         const formatText = el("span", {}, "Format ");
-        const top = el("div", {class: "regional-boxes-top"}, fullButton, formatText, formatSelect, resolved, tab === "img2img" ? drawLabel : lastLabel,
+        const top = el("div", {class: "regional-boxes-top"}, fullButton, formatText, formatSelect, resolved, drawLabel, lastLabel,
             hideLabel, labelsLabel, guideLabel, snapLabel, pictureLabel, swapButton, mossOptions);
         const sceneInput = el("textarea", {class: "regional-boxes-scene-text regional-boxes-ac regional-boxes-grow", rows: "2",
             placeholder: "The whole picture in a sentence or two: who is there, doing what, where, in what light...",
@@ -2406,6 +2407,13 @@
         const prompt = () => app.querySelector(`#${tab}_prompt textarea`);
         const dataBox = () => app.querySelector(`#regional_boxes_${tab}_data textarea`);
         const format = () => resolveFormat(state.format, currentPresetArch(), app.querySelector("#setting_sd_model_checkpoint input")?.value);
+        // reForge: Qwen-Image 2.1 edits the first picture of its "Reference images" field, in txt2img and img2img alike;
+        // the field is there only for a model that takes reference pictures (Forge Neo has none)
+        const referenceField = () => app.querySelector(`#${tab}_family_reference_1`);
+        const referencePicture = () => referenceField()?.querySelector("img[src]") || null;
+        const editsReference = () => format() === FORMATS.marks && !!referenceField();
+        // the boxes are drawn on a picture: img2img's input on Forge Neo, the reference on reForge
+        const drawsMarks = () => format() === FORMATS.marks && (tab === "img2img" || editsReference());
 
         // PAN 2: the timeline takes the frame's place; the clip's length is Forge's Frames (the batch size slider)
         const pan2 = createPan2Editor({
@@ -2455,14 +2463,15 @@
 
         // the panel's nodes where the layout puts them: the workspace (the tab, or full screen), else the accordion
         function arrange() {
-            const shown = tab === "img2img" ? drawLabel : lastLabel;
+            // "Draw on the input" where the marks are drawn, else "Last picture": updateHint shows one of the two
+            const shown = [drawLabel, lastLabel];
             // the toolbar's main action
             writeButton.classList.toggle("primary", workspace());
             writeButton.classList.toggle("secondary", !workspace());
             if (workspace()) {
                 host.classList.add("workspace");
                 bar.replaceChildren(formatText, formatSelect, resolved, barSep(), sizeText, swapButton, barSep(), undoButton, redoButton, barSep(),
-                    guideLabel, snapLabel, hideLabel, labelsLabel, shown, pictureLabel, barActions);
+                    guideLabel, snapLabel, hideLabel, labelsLabel, ...shown, pictureLabel, barActions);
                 barActions.replaceChildren(clearButton, readButton, writeButton, fullButton);
                 sceneSection.body.replaceChildren(sceneRow, mossOptions);
                 boxesSection.body.replaceChildren(list);
@@ -2472,7 +2481,7 @@
                 host.prepend(bar, grid);
             } else {
                 host.classList.remove("workspace");
-                top.replaceChildren(fullButton, formatText, formatSelect, resolved, shown, hideLabel, labelsLabel, guideLabel, snapLabel, pictureLabel, swapButton, mossOptions);
+                top.replaceChildren(fullButton, formatText, formatSelect, resolved, ...shown, hideLabel, labelsLabel, guideLabel, snapLabel, pictureLabel, swapButton, mossOptions);
                 buttons.replaceChildren(writeButton, readButton, clearButton, undoButton, redoButton);
                 host.prepend(top, sceneRow, hint, warning, pan2.node, frame, list, buttons);
                 bar.remove();
@@ -2659,8 +2668,9 @@
         }
 
         function syncData() {
-            // only "Marks on image" in img2img draws anything; anything else clears the boxes the script would draw
-            const marks = format() === FORMATS.marks && tab === "img2img";
+            // only "Marks on image" draws anything (on img2img's input on Forge Neo, on the first reference picture on
+            // reForge: the script finds which); anything else clears the boxes the script would draw
+            const marks = format() === FORMATS.marks;
             setValue(dataBox(), marks ? marksPayload(state.elements, state.draw) : "");
         }
 
@@ -2684,6 +2694,9 @@
         // the picture behind the boxes: img2img's input, or in txt2img the picture the gallery shows (the selected one,
         // else the first), never the live preview of a generation still running
         function backgroundImage() {
+            // reForge: the reference picture the marks are drawn on
+            const reference = editsReference() ? referencePicture() : null;
+            if (reference) return reference;
             if (tab === "img2img") return app.querySelector("#img2img_image img.forge-image");
             if (!state.last) return null;
             const gallery = app.querySelector("#txt2img_gallery");
@@ -2696,7 +2709,8 @@
             const img = backgroundImage();
             const src = img && img.getAttribute("src");
             if (src) {
-                background.src = src;
+                // called once a second for a reference picture: only a new one is loaded
+                if (background.getAttribute("src") !== src) background.src = src;
                 background.style.display = "";
             } else {
                 background.removeAttribute("src");
@@ -2748,7 +2762,8 @@
                     : fmt === FORMATS.moss ? "→ MOSS-Image: layout JSON" : fmt === FORMATS.ming ? "→ Ming-Image: layers JSON"
                         : fmt === FORMATS.ideogram ? "→ Ideogram: JSON caption" : fmt === FORMATS.pan2 ? "→ PAN 2: timeline" : "→ this model reads no boxes";
             const timeline = fmt === FORMATS.pan2;
-            drawLabel.style.display = fmt === FORMATS.marks ? "" : "none";
+            const draws = drawsMarks();
+            drawLabel.style.display = draws ? "" : "none";
             mossOptions.style.display = fmt === FORMATS.moss ? "" : "none";
             sceneRow.style.display = fmt === FORMATS.moss || fmt === FORMATS.ming || fmt === FORMATS.ideogram ? "" : "none";
             // the workspace: no Scene part where the format has none, and the timeline as wide as the panel
@@ -2759,7 +2774,9 @@
             for (const node of [styleLabel, lightingLabel]) node.style.display = fmt === FORMATS.ming ? "" : "none";
             // PAN 2 places nothing in the picture: its timeline takes the place of the frame and the boxes
             for (const node of [frame, list]) node.style.display = timeline ? "none" : "";
-            for (const node of [lastLabel, hideLabel, guideLabel, undoButton, redoButton]) node.style.display = timeline ? "none" : "";
+            for (const node of [hideLabel, guideLabel, undoButton, redoButton]) node.style.display = timeline ? "none" : "";
+            // the last picture is txt2img's, and not where the marks' picture is shown instead
+            lastLabel.style.display = timeline || draws || tab === "img2img" ? "none" : "";
             pan2.node.style.display = timeline ? "" : "none";
             showOpacity();
             readButton.style.display = fmt === FORMATS.coords || fmt === FORMATS.moss || fmt === FORMATS.ming || fmt === FORMATS.ideogram || timeline ? "" : "none";
@@ -2771,8 +2788,11 @@
                 hint.textContent = "Describe the look and the first frame, add who or what moves under Subjects, then build the clip on the timeline: "
                     + "split it into events and drag the lines between them, pick the camera moves, and drag on a subject's lane to add what it does. "
                     + "Write to prompt turns it all into PAN 2's description for the clip's length (Frames).";
-            } else if (fmt === FORMATS.marks && tab !== "img2img") {
+            } else if (fmt === FORMATS.marks && !draws) {
                 hint.textContent = "Marks are drawn on an input picture: use them in img2img. For a new picture, pick a model that reads coordinates (FLUX 3).";
+            } else if (!armed && fmt === FORMATS.marks && editsReference()) {
+                hint.textContent = "The boxes are drawn on Reference 1 (Reference images), the picture Qwen-Image 2.1 edits: drag on it to mark "
+                    + "each area and say what changes there. Write to prompt adds the notes to the prompt.";
             } else if (!armed && fmt === FORMATS.moss) {
                 hint.textContent = "Describe the whole picture in Scene (or as the prompt), then drag on the frame to place each thing or text. "
                     + "Write to prompt turns it all into a MOSS-Image layout for the current Width and Height, with the Additional prompt after it.";
@@ -3189,6 +3209,7 @@
 
         function render() {
             shown = format();
+            shownOnReference = editsReference();
             if (shown === FORMATS.pan2) pan2.fit();
             showLabels();
             renderBoxes();
@@ -3912,8 +3933,10 @@
         // in Auto the format follows the loaded model: the list is rebuilt only when the effective format changes, since
         // rebuilding it on every click would drop the focus of the field being clicked
         let shown = null;
+        let shownOnReference = null;
         function refreshFormat() {
-            if (format() !== shown) render();
+            // reForge's Reference images field comes and goes with the model: the toolbar and the hint follow it
+            if (format() !== shown || editsReference() !== shownOnReference) render();
         }
         for (const id of ["forge_ui_preset", "setting_sd_model_checkpoint"]) {
             const node = app.querySelector(`#${id}`);
@@ -3926,6 +3949,8 @@
             if (!host.offsetParent) return;
             refreshFormat();
             if (format() === FORMATS.pan2) pan2.fit();
+            // a picture put in or taken out of reForge's Reference 1, or the field gone with the model
+            if (format() === FORMATS.marks) showBackground();
         }, 1000);
         const refit = () => setTimeout(() => { fitFrame(); refreshFormat(); }, 50);
         if (tabbed) {

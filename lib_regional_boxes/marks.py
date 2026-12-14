@@ -1,13 +1,15 @@
 # Regional Boxes for Forge Neo
-# "Marks on image": the boxes drawn into the img2img input, in named colors, for Qwen-Image 2.1, which reads marks
-# drawn on the picture plus a note in the prompt ("Inside the red box: ...").
+# "Marks on image": the boxes drawn, in named colors, into the picture Qwen-Image 2.1 edits, which reads marks drawn
+# on the picture plus a note in the prompt ("Inside the red box: ..."). On Forge Neo that picture is the img2img input;
+# on reForge it is the first picture of its "Reference images" field (txt2img or img2img).
 #
 # The panel (javascript/regional_boxes.js) sends the boxes as JSON in a hidden textbox; this module reads them and
 # draws them on a copy of each input picture. No Forge imports: the CPU tests run it as it is.
 
+import io
 import json
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageOps
 
 # the panel's palette, by name: the note names the color the box is drawn in, so both come from here and from the
 # same list in regional_boxes.js (COLORS), in the same order
@@ -26,11 +28,33 @@ FORMAT_MARKS = "marks"
 
 # the diffusion engines of Qwen-Image 2.1: Forge Neo's own, and the qwen2.1-forge-neo extension's
 QWEN21_ENGINES = ("QwenImage21", "QwenImage21Engine")
+# reForge's model family for Qwen-Image 2.1 (sd_model.family.name)
+QWEN21_FAMILY = "QwenImage21"
 
 
 def is_qwen21(sd_model) -> bool:
-    """Whether the loaded model is Qwen-Image 2.1, the model the marks are drawn for."""
+    """Whether the loaded model is Forge Neo's Qwen-Image 2.1, which edits the img2img input."""
     return any(cls.__name__ in QWEN21_ENGINES for cls in type(sd_model).__mro__)
+
+
+def is_reforge_qwen21(sd_model) -> bool:
+    """Whether the loaded model is reForge's Qwen-Image 2.1, which edits the pictures of its "Reference images" field
+    (the qwen2.1-forge-neo extension adds that recipe); its img2img input is a plain img2img start, not drawn on."""
+    return getattr(getattr(sd_model, "family", None), "name", None) == QWEN21_FAMILY
+
+
+def as_picture(item):
+    """A reference picture as reForge holds it (a PIL image from its field, the bytes of a file, or a picture the API
+    decodes) as a PIL image, upright; None when it cannot be read."""
+    if isinstance(item, (bytes, bytearray, memoryview)):
+        try:
+            item = Image.open(io.BytesIO(bytes(item)))
+            item.load()
+        except Exception:
+            return None
+    if not isinstance(item, Image.Image):
+        return None
+    return ImageOps.exif_transpose(item)
 
 
 def parse(data: str) -> list[tuple[str, tuple[int, int, int, int]]]:
