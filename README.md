@@ -21,7 +21,7 @@ Draw boxes with the mouse, or a finger on a touch screen, to tell **FLUX 3 Image
 For the **PAN 2** video model, the panel becomes a **timeline of the clip**: lay out what happens, the camera moves and what each subject does, and it writes PAN 2's structured description for you.
 
 > [!Important]
-> This extension requires an up-to-date **Forge Neo** (the `neo` branch). It only writes the prompt and, for Qwen-style edits, draws the boxes on the input picture - nothing of Forge Neo is changed.
+> This extension requires an up-to-date **Forge Neo** (the `neo` branch). It only writes the prompt and, for Qwen-style edits, draws the boxes on the picture being edited - nothing of Forge Neo or reForge is changed.
 
 ---
 
@@ -75,7 +75,11 @@ Full version history: [Changelog](https://github.com/eduardoabreu81/sd-regional-
 - **Write to prompt** adds one note per box - *"Inside the red box: ..."* - and asks the model to remove the outlines
 - When you generate, the boxes are drawn on a copy of the input picture in their colors - only with Qwen-Image 2.1 loaded; your file is not touched
 - Works with Forge Neo's own Qwen-Image 2.1 support and with the [Qwen-Image 2.1 extension](https://github.com/eduardoabreu81/qwen2.1-forge-neo)
+- **On reForge** the picture to edit goes in **Reference images** (Reference 1), in txt2img or img2img: the boxes are drawn on a copy of it, and it shows behind the frame while you draw. Needs the [Qwen-Image 2.1 extension](https://github.com/eduardoabreu81/qwen2.1-forge-neo) 0.4.0 or newer, which gives reForge's Qwen-Image 2.1 its reference pictures
 - Up to 8 boxes, each in its own named color (red, blue, green, yellow, magenta, orange, cyan, purple)
+
+<p align="center"><img src=".github/images/marks_reforge.jpg" alt="On reForge: a red bicycle with a red box on the wall and a blue box on the rear rack; the result with a clock in the red box and a basket of flowers in the blue one; the same prompt without the marks, with the clock in another place" width="720"></p>
+<p align="center"><sub>reForge, Qwen-Image 2.1 Turbo, 8 steps: the boxes on Reference 1, the edit, and the same notes without the marks - RTX 2070</sub></p>
 
 ### 🧩 Layout Prompts (MOSS-Image)
 
@@ -200,7 +204,7 @@ FLUX 3 and Qwen-Image 2.1 do not follow each other's format (top right, bottom l
 
 With PAN 2, set **Frames** first, then fill in the fields and the timeline instead of drawing boxes.
 
-For edits, use img2img with **Denoising strength** 1 and the model's reference option on (**[Qwen 2.1] Enable Reference**, **[Klein] Enable Reference**).
+For edits, use img2img with **Denoising strength** 1 and the model's reference option on (**[Qwen 2.1] Enable Reference**, **[Klein] Enable Reference**). On reForge, Qwen-Image 2.1 edits the picture in **Reference images** instead, in txt2img or img2img.
 
 ---
 
