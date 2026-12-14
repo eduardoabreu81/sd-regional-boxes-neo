@@ -9,7 +9,7 @@
 [![Forge Neo](https://img.shields.io/badge/Forge-Neo-blue)](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo)
 [![reForge](https://img.shields.io/badge/reForge-Gradio_6-blue)](https://github.com/Panchovix/stable-diffusion-webui-reForge)
 [![Gradio](https://img.shields.io/badge/Gradio-4.40_%7C_6-orange)](https://gradio.app/)
-[![Version](https://img.shields.io/badge/Version-0.9.1-brightgreen)](https://github.com/eduardoabreu81/sd-regional-boxes-neo)
+[![Version](https://img.shields.io/badge/Version-0.10.0-brightgreen)](https://github.com/eduardoabreu81/sd-regional-boxes-neo)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-green.svg)](LICENSE)
 
 > **Extension for [Stable Diffusion WebUI Forge - Neo](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo) and [reForge](https://github.com/Panchovix/stable-diffusion-webui-reForge)**
@@ -39,18 +39,11 @@ For the **PAN 2** video model, the panel becomes a **timeline of the clip**: lay
 
 ## 🆕 What's New
 
-### v0.9.1 - reForge Support
+### v0.10.0 - Marks On Image On reForge
 
-- **Runs on reForge (Gradio 6)** - the Regional Boxes panel loads when its accordion is opened, in txt2img and img2img; Forge Neo is unchanged
-
-### v0.9.0 - Labels, Growing Fields and a Full Clear
-
-Asked for in [#2](https://github.com/eduardoabreu81/sd-regional-boxes-neo/issues/2):
-
-- **Labels** - what the boxes' tags show on the frame: **Words** (as before), **Numbers** only, or **None**, just the boxes' lines, with the selected box keeping its tag so it can still be moved; the browser remembers the choice
-- **Descriptions grow as you type** - in the accordion, each box's description, and Scene, Background, Style and Lighting, grow to a few lines with their words instead of staying on one line; drag a field's corner to make it taller. In the tab and in **⛶ Full screen**, the selected box still gets a large field of its own
-- **Clear empties the whole panel** - the boxes, and Scene, Background, Style, Lighting, the Additional prompt, Meta and Canvas; the prompt stays as it is, and **↶ Undo** brings it all back
-- **↶ Undo** now also covers typing in Scene, Background, Style, Lighting and the Additional prompt
+- **Marks on image with Qwen-Image 2.1 on reForge** - put the picture to edit in **Reference images** (Reference 1), in txt2img or img2img, and draw the boxes: they are drawn on a copy of that picture when you generate, as they are on the img2img picture in Forge Neo. Needs the [Qwen-Image 2.1 extension](https://github.com/eduardoabreu81/qwen2.1-forge-neo) 0.4.0 or newer
+- **The picture you edit shows behind the boxes** - on reForge the panel shows Reference 1 behind the frame and offers **Draw on the input** wherever the marks go
+- Forge Neo works as before
 
 Full version history: [Changelog](https://github.com/eduardoabreu81/sd-regional-boxes-neo/wiki/Changelog) on the wiki.
 
