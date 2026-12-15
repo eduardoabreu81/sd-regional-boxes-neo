@@ -9,7 +9,7 @@
 [![Forge Neo](https://img.shields.io/badge/Forge-Neo-blue)](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo)
 [![reForge](https://img.shields.io/badge/reForge-Gradio_6-blue)](https://github.com/Panchovix/stable-diffusion-webui-reForge)
 [![Gradio](https://img.shields.io/badge/Gradio-4.40_%7C_6-orange)](https://gradio.app/)
-[![Version](https://img.shields.io/badge/Version-0.10.3-brightgreen)](https://github.com/eduardoabreu81/sd-regional-boxes-neo)
+[![Version](https://img.shields.io/badge/Version-0.10.4-brightgreen)](https://github.com/eduardoabreu81/sd-regional-boxes-neo)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-green.svg)](LICENSE)
 
 > **Extension for [Stable Diffusion WebUI Forge - Neo](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo) and [reForge](https://github.com/Panchovix/stable-diffusion-webui-reForge)**
@@ -39,12 +39,12 @@ For the **PAN 2** video model, the panel becomes a **timeline of the clip**: lay
 
 ## 🆕 What's New
 
-### v0.10.3 - Old Descriptions No Longer Come Back
+### v0.10.4 - The Panel Says Why a Box Is Left Out
 
-- **An edited or emptied Scene is what ends up in the prompt** - after emptying the Scene, or after Clear, **Write to prompt** brought the old description back, and it could even replace a new one. Whatever you changed last now wins, in the Ideogram and MOSS formats and in Ming's Style ([#3](https://github.com/eduardoabreu81/sd-regional-boxes-neo/issues/3), thanks to [@Saucermote](https://github.com/Saucermote))
-- **Clear, then Write to prompt, empties the prompt too** - the description and the boxes leave it, and your LoRA tags stay; a plain prompt you typed yourself is not touched
-- **An emptied Meta leaves the MOSS layout** - it used to come back as well
-- **A Scene without boxes can be written to the prompt** - the button did nothing before the first box was drawn
+- **Write to prompt names the boxes it left out, and what each one needs** - a **text** box without its *Exact words to write*, or a box without a description, used to stay out of the prompt with no word about it. The warning goes away as you fill it in (MOSS-Image, Ideogram and Ming-Image)
+- **A dimmed box in the list says what is missing** - for example *⚠ Exact words to write*, in the Regional Boxes tab and in full screen
+- **The list shows the type you just picked** - it stayed one change behind the menu, saying *object* for a box already set to *text*
+- **A LoRA added to a box shows in the list right away** - its trigger words only appeared there after the next edit
 
 Full version history: [Changelog](https://github.com/eduardoabreu81/sd-regional-boxes-neo/wiki/Changelog) on the wiki.
 
