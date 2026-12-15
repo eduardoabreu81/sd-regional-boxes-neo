@@ -891,6 +891,27 @@ const tests = {
         assert.equal(R.ideogramTag({label: "text", text: "HELLO", desc: "x"}, 0), "1 HELLO");
         assert.equal(R.ideogramTag({label: "object", desc: ""}, 1), "2 object");
     },
+
+    "a box a Write leaves out is named with what it lacks, until it is filled in or deleted": () => {
+        const tgt = [0, 0, 500, 500];
+        const fox = {label: "object", desc: "a fox", tgt}, title = {label: "text", desc: "white serif title", text: "", tgt}, empty = {label: "object", desc: "", tgt};
+        for (const fmt of ["moss", "ideogram"]) {
+            assert.equal(R.missingField(fox, fmt), "");
+            assert.equal(R.missingField(title, fmt), "Exact words to write");
+            assert.equal(R.missingField(empty, fmt), "Description");
+        }
+        assert.equal(R.missingField({...fox, tgt: null}, "moss"), "its place on the frame");
+        assert.equal(R.missingField({...fox, tgt: null}, "ideogram"), "");
+        assert.equal(R.missingField(title, "ming"), "");
+        assert.equal(R.missingField(empty, "ming"), "Description");
+        assert.equal(R.missingField(empty, "coords"), "");
+        const all = [fox, title, empty];
+        assert.match(R.skippedWarning(all, [title, empty], "moss"), /^⚠ Boxes 2 \(Exact words to write\), 3 \(Description\) were left out/);
+        assert.match(R.skippedWarning([fox, title], [title, empty], "moss"), /^⚠ Box 2 \(Exact words to write\) was left out/);
+        assert.equal(R.skippedWarning(all, [], "moss"), "");
+        title.text = "WINTER";
+        assert.equal(R.skippedWarning([fox, title], [title, empty], "moss"), "");
+    },
 };
 
 let failed = 0;

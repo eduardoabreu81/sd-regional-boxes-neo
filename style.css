@@ -930,6 +930,21 @@ html.regional-boxes-locked body {
     white-space: nowrap;
 }
 
+/* a box left out of the prompt: its line is dimmed, but not the note of what it needs */
+.regional-boxes-row.compact.incomplete {
+    opacity: 1;
+}
+
+.regional-boxes-row.compact.incomplete .regional-boxes-pick > :not(.regional-boxes-needs) {
+    opacity: 0.6;
+}
+
+.regional-boxes-needs {
+    flex: none;
+    font-size: 0.85em;
+    color: var(--color-accent, #f97316);
+}
+
 .regional-boxes-empty {
     padding: 4px 2px;
     font-size: 0.9em;

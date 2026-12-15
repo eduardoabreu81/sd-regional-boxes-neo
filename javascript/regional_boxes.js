@@ -861,6 +861,24 @@
         return ideogramType(el) !== "text" || !!String(el.text || "").trim();
     }
 
+    // what keeps a box out of the JSON a Write makes (MOSS-Image, Ming-Image, Ideogram), as the name of the field to fill
+    // in; "" when the box is written
+    function missingField(el, format) {
+        if (format === FORMATS.moss ? isMossComplete(el) : format === FORMATS.ming ? isMingComplete(el)
+            : format !== FORMATS.ideogram || isIdeogramComplete(el)) return "";
+        if (!splitTags(el.desc).text) return "Description";
+        return el.label === "text" && format !== FORMATS.ming && !String(el.text || "").trim() ? "Exact words to write" : "its place on the frame";
+    }
+
+    // the warning for the boxes a Write left out (skipped), by their numbers; "" once they are filled in or deleted
+    function skippedWarning(elements, skipped, format) {
+        const out = elements.map((e, i) => (skipped.includes(e) && missingField(e, format) ? `${i + 1} (${missingField(e, format)})` : "")).filter(Boolean);
+        if (!out.length) return "";
+        const one = out.length === 1;
+        return `⚠ ${one ? "Box" : "Boxes"} ${out.join(", ")} ${one ? "was" : "were"} left out of the prompt: fill in what is missing, in parentheses, `
+            + "and click Write to prompt again.";
+    }
+
     // the box's tag on the frame: its number and what it holds (a text box's words, else its description)
     function ideogramTag(el, i) {
         const words = String((ideogramType(el) === "text" && String(el.text || "").trim()) || splitTags(el.desc).text).replace(/\s+/g, " ").trim();
@@ -1446,7 +1464,7 @@
         mossParts, mossExtra, layoutStripped, wholeScene, plainScene, mossCaption, parseMeta, mossTags, writeMoss, readMoss, mossOutOfBounds, rescaleMoss,
         mingAspect, mingCoords, parseMingCoords, mingHex, mingColors, parseColorList, isMingComplete, mingTag, mingLayer,
         mingStringify, mingParts, parseMing, mingCanvas, mingExtra, writeMing, readMing, mingWrittenAspect, rescaleMing,
-        IDEOGRAM_LABELS, IDEOGRAM_ELEMENT_COLORS, ideogramBox, parseIdeogramBox, isIdeogramComplete, ideogramTag, ideogramElement, ideogramParts,
+        IDEOGRAM_LABELS, IDEOGRAM_ELEMENT_COLORS, ideogramBox, parseIdeogramBox, isIdeogramComplete, missingField, skippedWarning, ideogramTag, ideogramElement, ideogramParts,
         parseIdeogram, ideogramFields, ideogramExtra, writeIdeogram, readIdeogram, moveBox, resizeBox, centerBox, resizeByTarget, createHistory, GUIDES,
         snapTargets, snapMove, snapPoint, clampView, zoomView,
         cardPrompt, hasNetwork, toggleNetwork,
@@ -2277,7 +2295,7 @@
         // snap: the boxes snap to the lines while drawn, moved or resized (Alt leaves them free), remembered by the browser
         // labels: what the boxes' tags show (a key of BOX_LABELS), remembered by the browser
         const state = {elements: [], selected: -1, armed: null, counter: 0, format: FORMATS.auto, draw: true,
-            meta: "", canvas: "single", written: null, note: "", alert: "", caption: "", extra: "", style: "", lighting: "", background: "",
+            meta: "", canvas: "single", written: null, note: "", alert: "", skipped: [], caption: "", extra: "", style: "", lighting: "", background: "",
             edited: untyped(), ownScene: null, seenScene: "", last: true, hidden: false, which: "tgt",
             guides: savedGuides(), snap: savedSnap(), labels: savedBoxLabels()};
         let listedSize = "";
@@ -2551,12 +2569,16 @@
                 const words = String((isText && String(e.text || "").trim()) || splitTags(e.desc || "").text).replace(/\s+/g, " ").trim();
                 const complete = fmt === FORMATS.marks ? marked.includes(e) : fmt === FORMATS.moss ? isMossComplete(e)
                     : fmt === FORMATS.ming ? isMingComplete(e) : fmt === FORMATS.ideogram ? isIdeogramComplete(e) : isComplete(e);
-                const pick = el("button", {class: "regional-boxes-pick", title: "Select the box", onclick: (ev) => {
+                // why the line is dimmed; an empty description says so itself ("No description yet")
+                const missing = missingField(e, fmt);
+                const needs = missing && (words || missing !== "Description") ? missing : "";
+                const pick = el("button", {class: "regional-boxes-pick", title: missing ? `Not written to the prompt yet, it needs: ${missing}` : "Select the box", onclick: (ev) => {
                     ev.preventDefault();
                     select(i);
                 }}, swatch, el("span", {class: "regional-boxes-number"}, String(i + 1)),
                 what ? el("span", {class: "regional-boxes-what"}, what) : "",
-                el("span", {class: "regional-boxes-words"}, words ? (isText && e.text ? `"${words}"` : words) : "No description yet"));
+                el("span", {class: "regional-boxes-words"}, words ? (isText && e.text ? `"${words}"` : words) : "No description yet"),
+                needs ? el("span", {class: "regional-boxes-needs"}, `⚠ ${needs}`) : "");
                 const row = el("div", {class: `regional-boxes-row compact${i === state.selected ? " selected" : ""}${complete ? "" : " incomplete"}`}, pick);
                 if (fmt === FORMATS.ming) {
                     row.append(el("button", {class: "secondary gradio-button regional-boxes-order", title: "One layer back, toward the background",
@@ -2588,6 +2610,14 @@
         // typing in the selected box shows in its line of the list
         host.addEventListener("input", (ev) => {
             if (workspace() && inspector.contains(ev.target)) renderCompact();
+            if (state.skipped.length) checkSize();
+        });
+        // a menu fires input before the change that stores its value, so its line is drawn again after it. Menus only: a
+        // text field's change comes with the press on a line of the list, and drawing the list again would lose that click
+        host.addEventListener("change", (ev) => {
+            if (ev.target.tagName !== "SELECT") return;
+            if (workspace() && inspector.contains(ev.target)) renderCompact();
+            if (state.skipped.length) checkSize();
         });
 
         // the size of the picture to make: Width x Height, or in img2img's "Resize by" tab the size Forge shows it will be
@@ -2644,6 +2674,7 @@
             if (format() === FORMATS.pan2) lines.push(...pan2.warnings());
             lines.push(mossWarning());
             lines.push(mingWarning());
+            lines.push(skippedWarning(state.elements, state.skipped, format()));
             const text = lines.filter(Boolean).join("\n");
             warning.textContent = text;
             warning.style.display = text ? "" : "none";
@@ -3016,6 +3047,7 @@
                 desc.value = e.desc = v;
                 touch();
                 renderBoxes();
+                if (wide) renderCompact();
             }, regionalLoraTitle());
             // the item's tags: keywords for this box, separated by commas; optional
             const tags = el("input", {type: "text", class: "regional-boxes-tags regional-boxes-ac", value: mossTags(e.tags).join(", "),
@@ -3082,6 +3114,7 @@
                 desc.value = e.desc = v;
                 touch();
                 renderBoxes();
+                if (wide) renderCompact();
             }, ideogramLoraTitle());
             row.append(swatch, el("span", {class: "regional-boxes-number"}, String(i + 1)), label,
                 ...fieldParts(wide, "Description", suggesting(desc), lora), textPart,
@@ -3472,6 +3505,7 @@
                 return;
             }
             const fmt = format();
+            state.skipped = state.elements.filter((e) => missingField(e, fmt));
             // what the description of the whole picture is weighed by (wholeScene)
             const own = state.ownScene !== null && state.ownScene === plainScene(ta.value);
             const weigh = (field) => ({typed: state.edited[field], own});
