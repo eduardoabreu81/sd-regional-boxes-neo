@@ -355,6 +355,39 @@
         return {text: text.replace(NETWORK_TAG, "").replace(/[ 	]{2,}/g, " ").trim(), tags: text.match(NETWORK_TAG) || []};
     }
 
+    // a tag as what it does: <lora:a:1>, <lora:a:1.0> and <lora:a> are one LoRA at one weight, and Forge would apply each
+    function tagKey(tag) {
+        const [, , ...args] = String(tag).slice(1, -1).split(":").map((s) => s.trim());
+        const number = (s) => (s !== "" && Number.isFinite(Number(s)) ? String(Number(s)) : s);
+        return [networkName(tag), ...(args.length ? args.map(number) : ["1"])].join(":");
+    }
+
+    // a tag's network, whatever its weight
+    function networkName(tag) {
+        const [type, name] = String(tag).slice(1, -1).split(":").map((s) => s.trim());
+        return `${type.toLowerCase()}:${name}`;
+    }
+
+    // whether text holds the tag, however its weight is written; and whether it holds its network at any weight
+    function hasTag(text, tag) {
+        return splitTags(text).tags.some((t) => tagKey(t) === tagKey(tag));
+    }
+
+    function namesNetwork(text, tag) {
+        return splitTags(text).tags.some((t) => networkName(t) === networkName(tag));
+    }
+
+    // the prompt's tags a Write keeps after the Additional prompt (extra): the ones it lacks because they came to the
+    // prompt after it was last read (a LoRA added from Forge's tab). One it held then (seen) and lacks now was taken out
+    function tagsToKeep(tags, extra, seen) {
+        return tags.filter((tag) => !namesNetwork(extra, tag) && !namesNetwork(seen, tag));
+    }
+
+    function uniqueTags(tags) {
+        const keys = tags.map(tagKey);
+        return tags.filter((t, i) => keys.indexOf(keys[i]) === i);
+    }
+
     // splitTags for a prompt that holds a layout: a tag inside one of its strings (a box's caption) is the box's own and
     // stays there, where Forge still finds it; only the tags around the layout are taken out
     function splitOuterTags(prompt) {
@@ -415,9 +448,9 @@
 
     function findMoss({text, tags}) {
         // a tag repeated after the layout, or already in one of its captions, is there once
-        const outer = tags.filter((t, i) => tags.indexOf(t) === i);
+        const outer = uniqueTags(tags);
         const parts = (layout, end, stripped) => ({layout, stripped,
-            tags: layout ? outer.filter((t) => !text.slice(0, end).includes(t)) : outer,
+            tags: layout ? outer.filter((t) => !hasTag(text.slice(0, end), t)) : outer,
             rest: layout ? text.slice(end).replace(/^[\s,]+|[\s,]+$/g, "").replace(/\s*,[\s,]*/g, ", ") : ""});
         if (text.startsWith("{")) {
             const end = objectEnd(text);
@@ -478,9 +511,9 @@
     // the layout as the prompt holds it, then the words that came after it and Forge's tags
     // A tag a box's caption already holds is not written again after it: Forge would load that LoRA once more
     function joinMoss(json, parts) {
-        const inside = (t) => json.includes(t);
+        const inside = (t) => hasTag(json, t);
         const rest = String(parts.rest || "").replace(NETWORK_TAG, (t) => (inside(t) ? "" : t)).replace(/[ 	]{2,}/g, " ").trim();
-        const tags = parts.tags.filter((t, i) => !inside(t) && parts.tags.indexOf(t) === i && !rest.includes(t));
+        const tags = uniqueTags(parts.tags).filter((t) => !inside(t) && !namesNetwork(rest, t));
         return [json, rest, tags.join(" ")].filter(Boolean).join(" ");
     }
 
@@ -534,7 +567,7 @@
         const caption = wholeScene(field, options, current, splitTags(prompt).text, mossCaption(prompt));
         if (options && typeof options.extra === "string") {
             const extra = options.extra.trim();
-            const missing = parts.tags.filter((tag) => !extra.includes(tag));
+            const missing = tagsToKeep(parts.tags, extra, options.seenExtra);
             Object.assign(parts, {rest: extra, tags: missing});
         }
         const items = elements.filter(isMossComplete).map((e) => mossItem(e, w, h));
@@ -718,9 +751,9 @@
     // with the braces sd-dynamic-prompts strips
     function mingParts(prompt) {
         const {text, tags} = splitOuterTags(prompt);
-        const outer = tags.filter((t, i) => tags.indexOf(t) === i);
+        const outer = uniqueTags(tags);
         const parts = (layout, end, stripped) => ({layout, stripped,
-            tags: layout ? outer.filter((t) => !text.slice(0, end).includes(t)) : splitTags(prompt).tags,
+            tags: layout ? outer.filter((t) => !hasTag(text.slice(0, end), t)) : splitTags(prompt).tags,
             rest: layout ? text.slice(end).replace(/^[\s,]+|[\s,]+$/g, "").replace(/\s*,[\s,]*/g, ", ") : ""});
         if (text.startsWith("{")) {
             const end = objectEnd(text);
@@ -767,7 +800,7 @@
         const lighting = typeof o.lighting === "string" ? o.lighting.trim() : String(before.ambient_lighting || "").trim();
         if (typeof o.extra === "string") {
             const extra = o.extra.trim();
-            Object.assign(parts, {rest: extra, tags: parts.tags.filter((tag) => !extra.includes(tag))});
+            Object.assign(parts, {rest: extra, tags: tagsToKeep(parts.tags, extra, o.seenExtra)});
         }
         const layers = elements.filter(isMingComplete).map(mingLayer);
         if (!layers.length) return writesScene(o.style, o, current) ? joinMoss(style, parts) : prompt;
@@ -908,9 +941,9 @@
     // braces sd-dynamic-prompts strips
     function ideogramParts(prompt) {
         const {text, tags} = splitOuterTags(prompt);
-        const outer = tags.filter((t, i) => tags.indexOf(t) === i);
+        const outer = uniqueTags(tags);
         const parts = (layout, end, stripped) => ({layout, stripped,
-            tags: layout ? outer.filter((t) => !text.slice(0, end).includes(t)) : splitTags(prompt).tags,
+            tags: layout ? outer.filter((t) => !hasTag(text.slice(0, end), t)) : splitTags(prompt).tags,
             rest: layout ? text.slice(end).replace(/^[\s,]+|[\s,]+$/g, "").replace(/\s*,[\s,]*/g, ", ") : ""});
         if (text.startsWith("{")) {
             const end = objectEnd(text);
@@ -957,7 +990,7 @@
         const background = typeof o.background === "string" ? o.background.trim() : before.background;
         if (typeof o.extra === "string") {
             const extra = o.extra.trim();
-            Object.assign(parts, {rest: extra, tags: parts.tags.filter((tag) => !extra.includes(tag))});
+            Object.assign(parts, {rest: extra, tags: tagsToKeep(parts.tags, extra, o.seenExtra)});
         }
         const items = elements.filter(isIdeogramComplete).map(ideogramElement);
         if (!items.length) return writesScene(o.scene, o, current) ? joinMoss(scene, parts) : prompt;
@@ -1293,13 +1326,13 @@
     // the prompt split into its caption (null when it holds none), the words after it and Forge's tags
     function pan2Parts(prompt) {
         const {text, tags} = splitOuterTags(prompt);
-        const outer = tags.filter((t, i) => tags.indexOf(t) === i);
+        const outer = uniqueTags(tags);
         if (text.startsWith("{")) {
             const end = objectEnd(text);
             try {
                 const caption = end > 0 ? JSON.parse(text.slice(0, end)) : null;
                 if (isPan2(caption)) {
-                    return {caption, tags: outer.filter((t) => !text.slice(0, end).includes(t)), rest: text.slice(end).trim()};
+                    return {caption, tags: outer.filter((t) => !hasTag(text.slice(0, end), t)), rest: text.slice(end).trim()};
                 }
             } catch (e) {
                 // not JSON: a plain prompt
@@ -1426,7 +1459,7 @@
         const parts = pan2Parts(prompt);
         if (options && typeof options.extra === "string") {
             const extra = options.extra.trim();
-            Object.assign(parts, {rest: extra, tags: parts.tags.filter((tag) => !extra.includes(tag))});
+            Object.assign(parts, {rest: extra, tags: tagsToKeep(parts.tags, extra, options.seenExtra)});
         } else if (!parts.caption) {
             // a plain prompt is replaced: only its tags stay
             parts.rest = "";
@@ -2217,9 +2250,9 @@
             st.model = fitPan2(st.model, ctx.duration());
             const current = parsePan2(ta.value);
             const extra = st.extraEdited || !current ? st.extra : undefined;
-            setValue(ta, writePan2(ta.value, st.model, {extra}));
+            setValue(ta, writePan2(ta.value, st.model, {extra, seenExtra: st.seenExtra}));
             st.written = buildPan2(st.model);
-            st.extra = pan2Extra(ta.value);
+            st.extra = st.seenExtra = pan2Extra(ta.value);
             st.extraEdited = false;
             st.note = "";
             render();
@@ -2241,7 +2274,7 @@
                 st.model = newPan2(ctx.duration());
                 st.written = null;
             }
-            st.extra = pan2Extra(ta.value);
+            st.extra = st.seenExtra = pan2Extra(ta.value);
             st.extraEdited = false;
             st.selected = 0;
             st.action = -1;
@@ -2288,7 +2321,8 @@
         // caption, extra: the Scene and Additional prompt fields, the layout's caption and what follows the layout; style,
         // lighting: Ming-Image's Style and Lighting (canvas_settings); edited: which of them were typed into since the last
         // Write or Read (the others follow the prompt); ownScene: the words the last Write left in the prompt in place of a
-        // layout; seenScene: the prompt's words as last seen, to tell when a scene was typed there after the field
+        // layout; seenScene: the prompt's words as last seen, to tell when a scene was typed there after the field;
+        // seenExtra: the Additional prompt as last read from the prompt, to tell a LoRA taken out of it since
         // last: txt2img shows its last picture behind the boxes; hidden: the boxes are hidden, to see the picture whole
         // which: the selected element's box the arrow keys move ("tgt", or "src" where it is in a reference)
         // guides: the composition guides over the frame (a key of GUIDES), remembered by the browser
@@ -2296,7 +2330,7 @@
         // labels: what the boxes' tags show (a key of BOX_LABELS), remembered by the browser
         const state = {elements: [], selected: -1, armed: null, counter: 0, format: FORMATS.auto, draw: true,
             meta: "", canvas: "single", written: null, note: "", alert: "", skipped: [], caption: "", extra: "", style: "", lighting: "", background: "",
-            edited: untyped(), ownScene: null, seenScene: "", last: true, hidden: false, which: "tgt",
+            edited: untyped(), ownScene: null, seenScene: "", seenExtra: "", last: true, hidden: false, which: "tgt",
             guides: savedGuides(), snap: savedSnap(), labels: savedBoxLabels()};
         let listedSize = "";
         const history = createHistory();
@@ -3313,10 +3347,19 @@
             if (!saved) return;
             if (held) held = null;
             Object.assign(state, saved, {armed: null, edited: {...state.edited, ...saved.edited}});
+            state.seenExtra = promptExtra() ?? state.seenExtra;
             metaInput.value = state.meta;
             canvasSelect.value = state.canvas;
             showSceneFields();
             render();
+        }
+
+        // what follows the layout in the prompt; null when it holds none
+        function promptExtra() {
+            const text = prompt()?.value || "", fmt = format();
+            if (fmt === FORMATS.moss && parseMoss(text)) return mossExtra(text);
+            if (fmt === FORMATS.ming && parseMing(text)) return mingExtra(text);
+            return fmt === FORMATS.ideogram && parseIdeogram(text) ? ideogramExtra(text) : null;
         }
 
         function undo() {
@@ -3472,13 +3515,13 @@
                 return;
             }
             // every box and every field over them, as one step of undo; the emptied fields count as typed into, so the
-            // layout still in the prompt does not fill them again (Read from prompt does)
+            // layout still in the prompt does not fill them again (Read from prompt does). The LoRAs in the prompt stay
             const fields = [state.caption, state.extra, state.style, state.lighting, state.background, state.meta];
             if (state.elements.length || fields.some((v) => v) || state.canvas !== "single") remember();
             state.elements = [];
             state.selected = -1;
             state.armed = null;
-            Object.assign(state, {caption: "", extra: "", style: "", lighting: "", background: "", meta: "", canvas: "single", alert: "",
+            Object.assign(state, {caption: "", extra: "", style: "", lighting: "", background: "", meta: "", canvas: "single", alert: "", seenExtra: "",
                 edited: {caption: true, extra: true, style: true, lighting: true, background: true, meta: true}});
             metaInput.value = state.meta;
             canvasSelect.value = state.canvas;
@@ -3508,7 +3551,7 @@
             state.skipped = state.elements.filter((e) => missingField(e, fmt));
             // what the description of the whole picture is weighed by (wholeScene)
             const own = state.ownScene !== null && state.ownScene === plainScene(ta.value);
-            const weigh = (field) => ({typed: state.edited[field], own});
+            const weigh = (field) => ({typed: state.edited[field], own, seenExtra: state.seenExtra});
             if (fmt === FORMATS.marks) setValue(ta, writeNotes(ta.value, buildNotes(state.elements)));
             else if (fmt === FORMATS.coords) setValue(ta, writeLayout(ta.value, buildLayout(state.elements)));
             else if (fmt === FORMATS.moss) {
@@ -3568,6 +3611,7 @@
         function wrote() {
             syncFields(true);
             state.edited = untyped();
+            state.seenExtra = state.extra;
             state.ownScene = state.seenScene = plainScene(prompt().value);
         }
 
@@ -3587,7 +3631,7 @@
                 const fields = ideogramFields(ta.value);
                 if (force || !state.edited.caption) state.caption = sceneInput.value = fields.scene;
                 if (force || !state.edited.background) state.background = backgroundInput.value = fields.background;
-                if (force || !state.edited.extra) state.extra = extraInput.value = ideogramExtra(ta.value);
+                if (force || !state.edited.extra) state.extra = extraInput.value = state.seenExtra = ideogramExtra(ta.value);
                 if (force) state.edited = untyped();
                 return;
             }
@@ -3596,14 +3640,14 @@
                 const canvas = mingCanvas(ta.value);
                 if (force || !state.edited.style) state.style = styleInput.value = canvas.style;
                 if (force || !state.edited.lighting) state.lighting = lightingInput.value = canvas.lighting;
-                if (force || !state.edited.extra) state.extra = extraInput.value = mingExtra(ta.value);
+                if (force || !state.edited.extra) state.extra = extraInput.value = state.seenExtra = mingExtra(ta.value);
                 if (force) state.edited = untyped();
                 return;
             }
             const current = ta && parseMoss(ta.value);
             if (!current) return;
             if (force || !state.edited.caption) state.caption = sceneInput.value = mossCaption(ta.value);
-            if (force || !state.edited.extra) state.extra = extraInput.value = mossExtra(ta.value);
+            if (force || !state.edited.extra) state.extra = extraInput.value = state.seenExtra = mossExtra(ta.value);
             if (force) state.edited = untyped();
         }
 

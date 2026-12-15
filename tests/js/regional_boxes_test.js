@@ -521,6 +521,33 @@ const tests = {
         assert.ok(extra.endsWith("} venus <lora:dmd:1>"), extra);
     },
 
+    "a LoRA is written once, however its weight is written, and the Additional prompt's weight wins"() {
+        const tgt = [0, 0, 500, 500];
+        const formats = {
+            moss: (p, els, o) => R.writeMoss(p, els, 1024, 1024, o),
+            ideogram: (p, els, o) => R.writeIdeogram(p, els, o),
+            ming: (p, els, o) => R.writeMing(p, els, 1024, 1024, {style: "A street", ...o}),
+        };
+        const loras = (p) => p.match(/<lora:[^>]+>/g) || [];
+        for (const [name, write] of Object.entries(formats)) {
+            const plain = [{label: "object", desc: "a lamp", tgt}], tagged = [{label: "object", desc: "a lamp <lora:a:1> trig", tgt}];
+            const first = write("A street <lora:a:1.0>", plain, {});
+            assert.deepEqual(loras(first), ["<lora:a:1.0>"], name);
+            // the same LoRA added to a box: the box's stays, the one after the layout goes
+            assert.deepEqual(loras(write(first, tagged, {})), ["<lora:a:1>"], name);
+            // written again in the Additional prompt, at the same weight or at another
+            assert.deepEqual(loras(write(first, plain, {extra: "<lora:a:1> trig"})), ["<lora:a:1>"], name);
+            assert.deepEqual(loras(write(first, plain, {extra: "<lora:a:0.5> trig"})), ["<lora:a:0.5>"], name);
+            // a box and the whole picture at different weights, and other LoRAs, are left as they are
+            assert.deepEqual(loras(write(write("A street <lora:a:0.4>", plain, {}), tagged, {})), ["<lora:a:1>", "<lora:a:0.4>"], name);
+            assert.deepEqual(loras(write(first, plain, {extra: "<lora:ab:1>"})), ["<lora:ab:1>", "<lora:a:1.0>"], name);
+            // taken out of the Additional prompt, it leaves the prompt; one added to the prompt since then stays
+            assert.deepEqual(loras(write(`${first} <lora:new:1>`, plain, {extra: "", seenExtra: "<lora:a:1>"})), ["<lora:new:1>"], name);
+            // a prompt that already has both comes back with one
+            assert.deepEqual(loras(write(`${write("A street", tagged, {})} <lora:a:1.0>`, tagged, {})), ["<lora:a:1>"], name);
+        }
+    },
+
     "MOSS: a new size moves the panel's boxes, there and back without drift"() {
         const els = [{label: "text", desc: "Title.", text: "WINTER FOX", tgt: [80, 80, 200, 920]},
             {label: "object", desc: "A fox.", tgt: [280, 120, 840, 880]}];
