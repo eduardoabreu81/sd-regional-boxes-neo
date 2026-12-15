@@ -484,6 +484,29 @@
         return [json, rest, tags.join(" ")].filter(Boolean).join(" ");
     }
 
+    // the description of the whole picture a Write leaves in the prompt (MOSS's and Ideogram's Scene, Ming's Style), from
+    // the panel's field, the prompt's own words (text, when it holds no layout) and the description of the layout there
+    // (before). Whatever was changed last wins: options.typed says the field was, and then an emptied field means no
+    // description. options.own says the prompt's words are what the panel itself left there, not a scene typed since
+    function wholeScene(field, options, layout, text, before) {
+        const {typed, own} = options || {};
+        const value = String(field || "").trim();
+        if (typed) return value || (layout || own ? "" : text);
+        return (!layout && !own && text) || value || (layout ? before : "");
+    }
+
+    // a Write without boxes: a layout turns back into its scene, and so do the panel's own words once the field changed;
+    // a prompt typed by hand stays as it is unless a scene was typed in the panel after it
+    function writesScene(field, options, layout) {
+        const {typed, own} = options || {};
+        return !!layout || (!!typed && (!!own || !!String(field || "").trim()));
+    }
+
+    // the prompt's words when it holds none of the layouts that have a description of the whole picture, else ""
+    function plainScene(prompt) {
+        return parseMoss(prompt) || parseMing(prompt) || parseIdeogram(prompt) ? "" : splitTags(prompt).text;
+    }
+
     // the scene caption: the summary's when the prompt already is a layout, else the prompt itself
     function mossCaption(prompt) {
         const current = parseMoss(prompt);
@@ -501,23 +524,23 @@
     }
 
     // the prompt with the boxes as a layout; without boxes, a layout turns back into its caption.
-    // options.caption is the panel's Scene: a scene typed as the plain prompt comes first, then it, then the caption of
-    // the layout already there. options.extra, when given, replaces what follows the layout; a Forge tag the prompt has
+    // options.caption is the panel's Scene, weighed against the prompt's by wholeScene (options.typed, options.own);
+    // options.metaTyped: Meta was typed into, so an empty one takes the layout's out. options.extra, when given, replaces what follows the layout; a Forge tag the prompt has
     // and it lacks (one added from the LoRA tab since) is kept after it
     function writeMoss(prompt, elements, w, h, options) {
         const parts = mossParts(prompt);
         const current = parts.layout;
-        const scene = String((options && options.caption) || "").trim();
-        const caption = (!current && splitTags(prompt).text) || scene || mossCaption(prompt);
+        const field = options && options.caption;
+        const caption = wholeScene(field, options, current, splitTags(prompt).text, mossCaption(prompt));
         if (options && typeof options.extra === "string") {
             const extra = options.extra.trim();
             const missing = parts.tags.filter((tag) => !extra.includes(tag));
             Object.assign(parts, {rest: extra, tags: missing});
         }
         const items = elements.filter(isMossComplete).map((e) => mossItem(e, w, h));
-        if (!items.length) return current ? joinMoss(caption, parts) : prompt;
+        if (!items.length) return writesScene(field, options, current) ? joinMoss(caption, parts) : prompt;
         const before = current ? current.summary : {};
-        const meta = options && options.meta && options.meta.length ? options.meta : before.meta;
+        const meta = options && options.meta && (options.meta.length || options.metaTyped) ? options.meta : before.meta;
         const summary = {};
         if (Array.isArray(meta) && meta.length) summary.meta = meta;
         summary.canvas = MOSS_CANVASES.includes(options && options.canvas) ? options.canvas : before.canvas || "single";
@@ -733,21 +756,21 @@
     }
 
     // the prompt with the boxes as layers for a w x h picture; without boxes, the layers turn back into their style.
-    // options.style and options.lighting are the panel's fields: a plain prompt typed in place of the layers is the
-    // style; options.extra, when given, replaces what follows the layers (a Forge tag the prompt has and it lacks is kept)
+    // options.style and options.lighting are the panel's fields, the style weighed against the prompt's by wholeScene
+    // (options.typed, options.own); options.extra, when given, replaces what follows the layers (a Forge tag the prompt has and it lacks is kept)
     function writeMing(prompt, elements, w, h, options) {
         const o = options || {};
         const parts = mingParts(prompt);
         const current = parts.layout;
         const before = (current && current.canvas_settings) || {};
-        const style = (!current && splitTags(prompt).text) || String(o.style || "").trim() || String(before.image_style || "").trim();
+        const style = wholeScene(o.style, o, current, splitTags(prompt).text, String(before.image_style || "").trim());
         const lighting = typeof o.lighting === "string" ? o.lighting.trim() : String(before.ambient_lighting || "").trim();
         if (typeof o.extra === "string") {
             const extra = o.extra.trim();
             Object.assign(parts, {rest: extra, tags: parts.tags.filter((tag) => !extra.includes(tag))});
         }
         const layers = elements.filter(isMingComplete).map(mingLayer);
-        if (!layers.length) return current ? joinMoss(style, parts) : prompt;
+        if (!layers.length) return writesScene(o.style, o, current) ? joinMoss(style, parts) : prompt;
         const canvas = {aspect_ratio: mingAspect(w, h), ambient_lighting: lighting, image_style: style};
         // the canvas settings' other fields stay as they were
         for (const [k, v] of Object.entries(before)) if (!MING_CANVAS_KEYS.includes(k)) canvas[k] = v;
@@ -905,21 +928,21 @@
     }
 
     // the prompt with the boxes as Ideogram's caption; without boxes, a caption turns back into its scene.
-    // options.scene and options.background are the panel's fields (a plain prompt typed in place of the caption is the
-    // scene); options.extra, when given, replaces what follows the caption (a Forge tag the prompt has and it lacks is kept)
+    // options.scene and options.background are the panel's fields, the scene weighed against the prompt's by wholeScene
+    // (options.typed, options.own); options.extra, when given, replaces what follows the caption (a Forge tag the prompt has and it lacks is kept)
     function writeIdeogram(prompt, elements, options) {
         const o = options || {};
         const parts = ideogramParts(prompt);
         const current = parts.layout;
         const before = current ? ideogramFields(prompt) : {scene: "", background: ""};
-        const scene = (!current && splitTags(prompt).text) || String(o.scene || "").trim() || before.scene;
+        const scene = wholeScene(o.scene, o, current, splitTags(prompt).text, before.scene);
         const background = typeof o.background === "string" ? o.background.trim() : before.background;
         if (typeof o.extra === "string") {
             const extra = o.extra.trim();
             Object.assign(parts, {rest: extra, tags: parts.tags.filter((tag) => !extra.includes(tag))});
         }
         const items = elements.filter(isIdeogramComplete).map(ideogramElement);
-        if (!items.length) return current ? joinMoss(scene, parts) : prompt;
+        if (!items.length) return writesScene(o.scene, o, current) ? joinMoss(scene, parts) : prompt;
         const root = {};
         if (scene) root.high_level_description = scene;
         if (current && current.style_description !== undefined) root.style_description = current.style_description;
@@ -1420,7 +1443,7 @@
 
     const api = {KINDS, FORMATS, PALETTE, buildLayout, writeLayout, readLayout, findLayoutSpan, elementJson, isComplete,
         buildNotes, writeNotes, marksPayload, marksOf, MOSS_LABELS, MOSS_CANVASES, mossBox, gridBox, isMossComplete, mossTag, parseMoss,
-        mossParts, mossExtra, layoutStripped, mossCaption, parseMeta, mossTags, writeMoss, readMoss, mossOutOfBounds, rescaleMoss,
+        mossParts, mossExtra, layoutStripped, wholeScene, plainScene, mossCaption, parseMeta, mossTags, writeMoss, readMoss, mossOutOfBounds, rescaleMoss,
         mingAspect, mingCoords, parseMingCoords, mingHex, mingColors, parseColorList, isMingComplete, mingTag, mingLayer,
         mingStringify, mingParts, parseMing, mingCanvas, mingExtra, writeMing, readMing, mingWrittenAspect, rescaleMing,
         IDEOGRAM_LABELS, IDEOGRAM_ELEMENT_COLORS, ideogramBox, parseIdeogramBox, isIdeogramComplete, ideogramTag, ideogramElement, ideogramParts,
@@ -2246,7 +2269,8 @@
         // alert: why the last Write to prompt did nothing, shown until the prompt changes
         // caption, extra: the Scene and Additional prompt fields, the layout's caption and what follows the layout; style,
         // lighting: Ming-Image's Style and Lighting (canvas_settings); edited: which of them were typed into since the last
-        // Write or Read (the others follow the prompt)
+        // Write or Read (the others follow the prompt); ownScene: the words the last Write left in the prompt in place of a
+        // layout; seenScene: the prompt's words as last seen, to tell when a scene was typed there after the field
         // last: txt2img shows its last picture behind the boxes; hidden: the boxes are hidden, to see the picture whole
         // which: the selected element's box the arrow keys move ("tgt", or "src" where it is in a reference)
         // guides: the composition guides over the frame (a key of GUIDES), remembered by the browser
@@ -2254,10 +2278,14 @@
         // labels: what the boxes' tags show (a key of BOX_LABELS), remembered by the browser
         const state = {elements: [], selected: -1, armed: null, counter: 0, format: FORMATS.auto, draw: true,
             meta: "", canvas: "single", written: null, note: "", alert: "", caption: "", extra: "", style: "", lighting: "", background: "",
-            edited: {caption: false, extra: false, style: false, lighting: false, background: false}, last: true, hidden: false, which: "tgt",
+            edited: untyped(), ownScene: null, seenScene: "", last: true, hidden: false, which: "tgt",
             guides: savedGuides(), snap: savedSnap(), labels: savedBoxLabels()};
         let listedSize = "";
         const history = createHistory();
+
+        function untyped() {
+            return {caption: false, extra: false, style: false, lighting: false, background: false, meta: false};
+        }
 
         const formatSelect = el("select", {class: "regional-boxes-format", onchange: (ev) => { state.format = ev.target.value; render(); }},
             ...Object.keys(FORMAT_LABELS).map((k) => el("option", {value: k}, FORMAT_LABELS[k])));
@@ -2275,7 +2303,7 @@
             hideToggle, ...longShort(" Hide the boxes", "Hide boxes"));
         const resolved = el("span", {class: "regional-boxes-resolved"});
         const metaInput = el("input", {type: "text", class: "regional-boxes-meta", placeholder: "poster, flat illustration...",
-            title: "Medium and genre of the picture, separated by commas (summary.meta)", oninput: (ev) => { state.meta = ev.target.value; }});
+            title: "Medium and genre of the picture, separated by commas (summary.meta)", oninput: (ev) => { state.meta = ev.target.value; state.edited.meta = true; }});
         const canvasSelect = el("select", {title: "One picture, panels, or a collage (summary.canvas)", onchange: (ev) => { state.canvas = ev.target.value; }},
             ...MOSS_CANVASES.map((k) => el("option", {value: k}, k.replace("_", " "))));
         const mossOptions = el("span", {class: "regional-boxes-moss"}, "Meta ", metaInput, " Canvas ", canvasSelect);
@@ -3418,7 +3446,7 @@
             state.selected = -1;
             state.armed = null;
             Object.assign(state, {caption: "", extra: "", style: "", lighting: "", background: "", meta: "", canvas: "single", alert: "",
-                edited: {caption: true, extra: true, style: true, lighting: true, background: true}});
+                edited: {caption: true, extra: true, style: true, lighting: true, background: true, meta: true}});
             metaInput.value = state.meta;
             canvasSelect.value = state.canvas;
             showSceneFields();
@@ -3444,11 +3472,14 @@
                 return;
             }
             const fmt = format();
+            // what the description of the whole picture is weighed by (wholeScene)
+            const own = state.ownScene !== null && state.ownScene === plainScene(ta.value);
+            const weigh = (field) => ({typed: state.edited[field], own});
             if (fmt === FORMATS.marks) setValue(ta, writeNotes(ta.value, buildNotes(state.elements)));
             else if (fmt === FORMATS.coords) setValue(ta, writeLayout(ta.value, buildLayout(state.elements)));
             else if (fmt === FORMATS.moss) {
                 const current = parseMoss(ta.value);
-                const scene = (!current && splitTags(ta.value).text) || state.caption.trim() || (current ? mossCaption(ta.value) : "");
+                const scene = wholeScene(state.caption, weigh("caption"), current, splitTags(ta.value).text, mossCaption(ta.value));
                 // through checkSize, which the click on the panel runs right after and would otherwise clear it
                 if (state.elements.some(isMossComplete) && !scene) {
                     state.alert = "⚠ Describe the whole picture in Scene first: it becomes the layout's caption.";
@@ -3461,10 +3492,10 @@
                 // words and tags that followed the last one
                 const extra = state.edited.extra || !current ? state.extra : undefined;
                 setValue(ta, writeMoss(ta.value, state.elements, w, h, {meta: parseMeta(state.meta), canvas: state.canvas,
-                    caption: state.caption, extra}));
+                    caption: state.caption, extra, metaTyped: state.edited.meta, ...weigh("caption")}));
                 state.written = parseMoss(ta.value) ? [w, h] : null;
                 state.note = "";
-                syncFields(true);
+                wrote();
                 checkSize();
             } else if (fmt === FORMATS.ideogram) {
                 state.alert = "";
@@ -3472,13 +3503,13 @@
                 // without a caption in the prompt, the fields are what still remembers the background and what followed it
                 const extra = state.edited.extra || !current ? state.extra : undefined;
                 const background = state.edited.background || !current ? state.background : undefined;
-                setValue(ta, writeIdeogram(ta.value, state.elements, {scene: state.caption, background, extra}));
+                setValue(ta, writeIdeogram(ta.value, state.elements, {scene: state.caption, background, extra, ...weigh("caption")}));
                 state.note = "";
-                syncFields(true);
+                wrote();
                 checkSize();
             } else if (fmt === FORMATS.ming) {
                 const current = parseMing(ta.value);
-                const style = (!current && splitTags(ta.value).text) || state.style.trim() || (current ? mingCanvas(ta.value).style : "");
+                const style = wholeScene(state.style, weigh("style"), current, splitTags(ta.value).text, mingCanvas(ta.value).style);
                 // through checkSize, which the click on the panel runs right after and would otherwise clear it
                 if (state.elements.some(isMingComplete) && !style) {
                     state.alert = "⚠ Describe the whole picture in Style first: it becomes the layers' image_style.";
@@ -3490,13 +3521,27 @@
                 // without layers in the prompt, the fields are what still remembers the light and what followed them
                 const extra = state.edited.extra || !current ? state.extra : undefined;
                 const lighting = state.edited.lighting || !current ? state.lighting : undefined;
-                setValue(ta, writeMing(ta.value, state.elements, w, h, {style: state.style, lighting, extra}));
+                setValue(ta, writeMing(ta.value, state.elements, w, h, {style: state.style, lighting, extra, ...weigh("style")}));
                 state.written = parseMing(ta.value) ? [w, h] : null;
                 state.note = "";
-                syncFields(true);
+                wrote();
                 checkSize();
             }
             syncData();
+        }
+
+        // after a Write: the panel and the prompt say the same, so nothing counts as typed any more
+        function wrote() {
+            syncFields(true);
+            state.edited = untyped();
+            state.ownScene = state.seenScene = plainScene(prompt().value);
+        }
+
+        // a scene typed in the prompt itself is newer than the panel's field; a LoRA tag added to the prompt is not one
+        function noticeScene() {
+            const text = plainScene(prompt()?.value || "");
+            if (text && text !== state.seenScene) state.edited.caption = state.edited.style = false;
+            state.seenScene = text;
         }
 
         // Scene and the Additional prompt from the layout in the prompt: all of it after a Write or Read (force), else only the field not
@@ -3509,7 +3554,7 @@
                 if (force || !state.edited.caption) state.caption = sceneInput.value = fields.scene;
                 if (force || !state.edited.background) state.background = backgroundInput.value = fields.background;
                 if (force || !state.edited.extra) state.extra = extraInput.value = ideogramExtra(ta.value);
-                if (force) state.edited = {caption: false, extra: false, style: false, lighting: false, background: false};
+                if (force) state.edited = untyped();
                 return;
             }
             if (format() === FORMATS.ming) {
@@ -3518,14 +3563,14 @@
                 if (force || !state.edited.style) state.style = styleInput.value = canvas.style;
                 if (force || !state.edited.lighting) state.lighting = lightingInput.value = canvas.lighting;
                 if (force || !state.edited.extra) state.extra = extraInput.value = mingExtra(ta.value);
-                if (force) state.edited = {caption: false, extra: false, style: false, lighting: false, background: false};
+                if (force) state.edited = untyped();
                 return;
             }
             const current = ta && parseMoss(ta.value);
             if (!current) return;
             if (force || !state.edited.caption) state.caption = sceneInput.value = mossCaption(ta.value);
             if (force || !state.edited.extra) state.extra = extraInput.value = mossExtra(ta.value);
-            if (force) state.edited = {caption: false, extra: false, style: false, lighting: false, background: false};
+            if (force) state.edited = untyped();
         }
 
         function read() {
@@ -3915,6 +3960,7 @@
         });
         prompt()?.addEventListener("input", () => {
             state.alert = "";
+            noticeScene();
             if (format() === FORMATS.moss || format() === FORMATS.ming || format() === FORMATS.ideogram) syncFields(false);
             if (format() === FORMATS.pan2) pan2.forgetNote();
             checkSize();
@@ -3981,6 +4027,7 @@
         arrange();
         fitFrame();
         render();
+        state.seenScene = plainScene(prompt()?.value || "");
         syncFields(true);
     }
 

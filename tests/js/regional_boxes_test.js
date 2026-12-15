@@ -424,6 +424,52 @@ const tests = {
         assert.equal(R.mossCaption(R.writeMoss("A stormy sea.", box, 1024, 1024, {caption: "A quiet lake."})), "A stormy sea.");
     },
 
+    "the Scene (Ming: the Style) typed or emptied in the panel is what Write leaves in the prompt, in every format"() {
+        const box = [{label: "object", desc: "A red boat.", tgt: [100, 100, 500, 500]}];
+        const formats = {
+            moss: [(p, els, scene, o) => R.writeMoss(p, els, 1024, 1024, {caption: scene, extra: "", ...o}), R.mossCaption],
+            ideogram: [(p, els, scene, o) => R.writeIdeogram(p, els, {scene, background: "", extra: "", ...o}), (p) => R.ideogramFields(p).scene],
+            ming: [(p, els, scene, o) => R.writeMing(p, els, 1024, 1024, {style: scene, lighting: "", extra: "", ...o}), (p) => R.mingCanvas(p).style],
+        };
+        for (const [name, [write, scene]] of Object.entries(formats)) {
+            const old = write("<lora:a:1>", box, "An old lake", {typed: true});
+            assert.equal(scene(old), "An old lake", name);
+            // edited and emptied, with the boxes still there
+            assert.equal(scene(write(old, box, "A new forest", {typed: true})), "A new forest", name);
+            assert.equal(scene(write(old, box, "", {typed: true})), "", name);
+            assert.equal(write(old, box, "", {typed: true}).includes("old lake"), false, name);
+            // Clear, then Write: the description leaves the prompt, Forge's tags stay
+            assert.equal(write(old, [], "", {typed: true}), "<lora:a:1>", name);
+            // every box deleted: the layout turns into its scene, which the panel can still change or empty
+            const plain = write(old, [], "An old lake", {});
+            assert.equal(plain, "An old lake <lora:a:1>", name);
+            assert.equal(scene(write(plain, box, "A new forest", {typed: true, own: true})), "A new forest", name);
+            assert.equal(write(plain, [], "A new forest", {typed: true, own: true}), "A new forest <lora:a:1>", name);
+            assert.equal(write(plain, [], "", {typed: true, own: true}), "<lora:a:1>", name);
+            // a field nobody touched follows the prompt
+            assert.equal(scene(write("A stormy sea", box, "An old lake", {})), "A stormy sea", name);
+            assert.equal(write(old, box, "", {}), old, name);
+            // a prompt typed by hand is not lost to an emptied field
+            assert.equal(write("A stormy sea", [], "", {typed: true}), "A stormy sea", name);
+            assert.equal(scene(write("A stormy sea", box, "", {typed: true})), "A stormy sea", name);
+        }
+    },
+
+    "the prompt's own words are told from a layout's"() {
+        const box = [{label: "object", desc: "A red boat.", tgt: [100, 100, 500, 500]}];
+        assert.equal(R.plainScene("A quiet lake <lora:a:1>"), "A quiet lake");
+        assert.equal(R.plainScene(R.writeMoss("A quiet lake", box, 1024, 1024, {})), "");
+        assert.equal(R.plainScene(R.writeMing("A quiet lake", box, 1024, 1024, {})), "");
+        assert.equal(R.plainScene(R.writeIdeogram("A quiet lake", box, {})), "");
+    },
+
+    "MOSS: an emptied Meta leaves the layout, an untouched one stays"() {
+        const box = [{label: "object", desc: "A red boat.", tgt: [100, 100, 500, 500]}];
+        const poster = R.writeMoss("A quiet lake", box, 1024, 1024, {meta: ["poster"]});
+        assert.deepEqual(JSON.parse(R.writeMoss(poster, box, 1024, 1024, {meta: []})).summary.meta, ["poster"]);
+        assert.equal(JSON.parse(R.writeMoss(poster, box, 1024, 1024, {meta: [], metaTyped: true})).summary.meta, undefined);
+    },
+
     "reads OpenMOSS's travel poster example back"() {
         const example = '{"summary": {"meta": ["poster"], "canvas": "single", "caption": "A minimalist travel poster."}, "items": [' +
             '{"label": "text", "caption": "Large dark-blue uppercase title centered at the top.", "text": "EXPLORE", "bbox": [-416, -384, -288, 384]}, ' +
