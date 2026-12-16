@@ -9,7 +9,7 @@
 [![Forge Neo](https://img.shields.io/badge/Forge-Neo-blue)](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo)
 [![reForge](https://img.shields.io/badge/reForge-Gradio_6-blue)](https://github.com/Panchovix/stable-diffusion-webui-reForge)
 [![Gradio](https://img.shields.io/badge/Gradio-4.40_%7C_6-orange)](https://gradio.app/)
-[![Version](https://img.shields.io/badge/Version-0.10.5-brightgreen)](https://github.com/eduardoabreu81/sd-regional-boxes-neo)
+[![Version](https://img.shields.io/badge/Version-0.11.0-brightgreen)](https://github.com/eduardoabreu81/sd-regional-boxes-neo)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-green.svg)](LICENSE)
 
 > **Extension for [Stable Diffusion WebUI Forge - Neo](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo) and [reForge](https://github.com/Panchovix/stable-diffusion-webui-reForge)**
@@ -39,11 +39,15 @@ For the **PAN 2** video model, the panel becomes a **timeline of the clip**: lay
 
 ## 🆕 What's New
 
-### v0.10.5 - One LoRA, Written Once
+### v0.11.0 - A Timeline For MiniMax H3
 
-- **A LoRA is no longer written twice when its weight is written another way** - `<lora:name:1>` and `<lora:name:1.0>` are the same LoRA, but an extension that rewrites the weight, such as Prompt Studio, made **Write to prompt** keep both, and the LoRA was applied twice. A prompt that already has both is cleaned up by the next **Write to prompt**
-- **A LoRA you delete from the Additional prompt leaves the prompt** - it used to come back on every **Write to prompt**. One you add from Forge's Lora tab is still kept
-- **A new weight in the Additional prompt replaces the old one** - the LoRA used to stay in the prompt at both weights
+- **MiniMax H3 gets a timeline of shots** - split the clip, drag the cuts, and say in each shot what happens, how the camera moves and who speaks, in which language. **Write to prompt** turns it into the text layout H3 was trained on; in our test clip each cut came within two frames of its time ([the clip, its prompt and its settings](https://github.com/eduardoabreu81/sd-regional-boxes-neo/wiki/MiniMax-H3-Timeline))
+- **Any H3 prompt comes back to the timeline** - **Read from prompt** takes a prompt apart into shots, a plain one included. The line about the first and last picture and your LoRA tags stay as they were, and a reference prompt (Ref2VA) is left untouched
+- **The sound has its place** - one field for the soundscape and one for the music, for the whole clip
+- **The clip's length follows Frames** - change it and the cuts move with it
+- **Undo and Redo on the timeline** - for every change, a deleted shot or a **Clear** included
+- **In reForge's Video tab too** - the panel shows up there for H3, next to the settings the clip uses
+- **The "Tab" placement works on reForge** - with *Where the panel is* set to **Tab**, the panel did not appear in any tab
 
 The same LoRA in a box and in the Additional prompt at different weights is left as you wrote it.
 
