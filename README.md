@@ -18,7 +18,7 @@
 
 Draw boxes with the mouse, or a finger on a touch screen, to tell **FLUX 3 Image Klein**, **Qwen-Image 2.1**, **MOSS-Image**, **Ming-Image** or **Ideogram** where things go - the panel hands them to each model in the format it was trained on: **coordinates in the prompt** for FLUX 3, **boxes drawn on the picture** for Qwen-Image 2.1, a **layout prompt** for MOSS-Image, **Figma-style layers** for Ming-Image, a **JSON caption** for Ideogram 4 and 4.6. No coordinates to type, no image editor needed.
 
-For the **PAN 2** video model, the panel becomes a **timeline of the clip**: lay out what happens, the camera moves and what each subject does, and it writes PAN 2's structured description for you.
+For the **PAN 2** video model, the panel becomes a **timeline of the clip**: lay out what happens, the camera moves and what each subject does, and it writes PAN 2's structured description for you. For **MiniMax H3**, it is a **timeline of shots**: cuts, camera moves, actions and spoken lines, written as the text H3 was trained on.
 
 > [!Important]
 > This extension requires an up-to-date **Forge Neo** (the `neo` branch). It only writes the prompt and, for Qwen-style edits, draws the boxes on the picture being edited - nothing of Forge Neo or reForge is changed.
@@ -140,6 +140,24 @@ Full version history: [Changelog](https://github.com/eduardoabreu81/sd-regional-
 - **Additional prompt** holds what goes outside the description, such as LoRA tags; **+ LoRA** picks them from Forge's Lora tab
 - Needs the [PAN 2 extension](https://github.com/eduardoabreu81/pan2-forge-neo), which uses the description as written even with sd-dynamic-prompts on
 
+### 🎞️ Timeline of Shots (MiniMax H3)
+
+<p align="center"><img src=".github/images/h3_timeline.jpg" alt="The MiniMax H3 timeline: three shots with cuts at 1.5 and 3.5 seconds, lanes for camera, action and speech, and the second shot open with its action and its camera move" width="720"></p>
+
+<p align="center"><a href="https://github.com/eduardoabreu81/sd-regional-boxes-neo/wiki/MiniMax-H3-Timeline"><img src=".github/images/h3_fencing.jpg" alt="One frame of each shot: two fencers salute on a lit strip; the blades meet, seen from the side; a close-up of the smiling winner without her mask" width="900"></a></p>
+<p align="center"><sub>A five-second clip written on the timeline, one frame per shot - MiniMax H3, 20 steps, A40. The clip with sound and its prompt: <a href="https://github.com/eduardoabreu81/sd-regional-boxes-neo/wiki/MiniMax-H3-Timeline">MiniMax H3 Timeline</a></sub></p>
+
+- MiniMax H3 reads text in a fixed layout, not JSON: **Write to prompt** writes MiniMax's three fields (`integrated_multimodal_description`, `overall_soundscape`, `non_diegetic_music`), and **Read from prompt** takes any prompt apart into shots, a plain one included, without losing a word
+- Split the clip into **shots** and drag the lines between them, or type when a shot starts, to the millisecond. The cuts follow **Frames**, at 24 frames a second
+- Each shot is a list of **actions**, **camera moves** (the guide's own, with amplitude and speed) and **spoken lines** (the speaker's ID, the language and the exact words). Drag them along the lanes or by their handle to change their order, or click an empty place in a lane to add one
+- Only the cuts have times in H3's layout: a dashed part is drawn where its order puts it, roughly. **say the time** writes "At 7 seconds ..." before a part; it is off by default, since MiniMax's guide gives times only to cuts
+- **Soundscape** and **Music the characters do not hear** are for the whole clip; empty music is written as `N/A`
+- **Text for the prompt** shows what will be written, with the selected shot marked
+- **↶ Undo** and **↷ Redo** cover every change on the timeline, a deleted shot or a **Clear** included
+- The line about the first and last picture at the start of a prompt stays as it is, and so do the LoRA tags. A prompt in the six-section reference layout (Ref2VA) is recognized and never changed
+- Before you generate, the panel lists what is missing or does not fit, such as a line too long for its shot
+- Opens by itself for H3's video models, not for MiniMax-H3-Image or P-H3-Image, which make still pictures. On Forge Neo it needs the [MiniMax H3 extension](https://github.com/eduardoabreu81/minimax-h3-forge-neo); on reForge the panel is in the **Video** tab
+
 ### ✏️ Editing the Boxes
 
 - **⛶ Full screen** opens the panel over the whole window, with a bigger frame; Esc or ✕ (or Back on a phone) puts it back
@@ -167,7 +185,7 @@ Full version history: [Changelog](https://github.com/eduardoabreu81/sd-regional-
 
 <p align="center"><img src=".github/images/models.jpg" alt="Top: the teapot and vase layout as coordinates, on FLUX 3 and on Qwen-Image 2.1. Bottom: the cactus box drawn on the picture, on FLUX 3 and on Qwen-Image 2.1" width="560"></p>
 
-Regional Boxes works with these models, each in the format it was trained on. The image models were tested on an 8 GB RTX 2070, PAN 2 on an RTX 6000 Ada (48 GB):
+Regional Boxes works with these models, each in the format it was trained on. The image models were tested on an 8 GB RTX 2070, PAN 2 on an RTX 6000 Ada (48 GB) and MiniMax H3 on an A40 (48 GB):
 
 | Model | Format | |
 | :--- | :--- | :--- |
@@ -176,6 +194,7 @@ Regional Boxes works with these models, each in the format it was trained on. Th
 | **MOSS-Image** | Layout prompt | ✅ the poster above: title, fox and subtitle in their boxes |
 | **Ideogram 4 / 4.6 dev** | JSON caption | not tested on a GPU yet: the format is Ideogram's own, checked by its verifier in the tests |
 | **PAN 2** | Timeline of the clip | ✅ a five-second clip built on the timeline: [PAN 2 Examples](https://github.com/eduardoabreu81/pan2-forge-neo/wiki/Examples) |
+| **MiniMax H3** (video) | Timeline of shots | ✅ the fencing clip above: the cuts come where the timeline puts them, on Forge Neo and on reForge |
 
 FLUX 3 and Qwen-Image 2.1 do not follow each other's format (top right, bottom left), so **Auto** picks the format by the loaded model: by its checkpoint's name, or by the architecture of the UI preset, so a preset you add or rename in Forge Neo's **Preset Editor** (Settings > System) works as the built-in one does. With any other model the panel says so and writes nothing. For SD 1.5, SDXL, Anima, Z-Image and Krea 2, region tools that steer the model's attention work instead: [Forge Couple](https://github.com/Haoming02/sd-forge-couple) and [Regional Prompter](https://github.com/hako-mikan/sd-webui-regional-prompter).
 
@@ -197,7 +216,7 @@ FLUX 3 and Qwen-Image 2.1 do not follow each other's format (top right, bottom l
 3. Describe each box - what it is (coordinates, layout) or what to do inside it (marks)
 4. Click **Write to prompt**, then **Generate**
 
-With PAN 2, set **Frames** first, then fill in the fields and the timeline instead of drawing boxes.
+With PAN 2 or MiniMax H3, set **Frames** first, then fill in the fields and the timeline instead of drawing boxes.
 
 For edits, use img2img with **Denoising strength** 1 and the model's reference option on (**[Qwen 2.1] Enable Reference**, **[Klein] Enable Reference**). On reForge, Qwen-Image 2.1 edits the picture in **Reference images** instead, in txt2img or img2img.
 
@@ -233,6 +252,7 @@ For edits, use img2img with **Denoising strength** 1 and the model's reference o
 - **[Ming-Image](https://github.com/inclusionAI/Ming-Image)** by inclusionAI - the Figma-style layers format, and its example prompt used in the tests (MIT License)
 - **[Ideogram](https://github.com/ideogram-oss)** - the JSON caption format of Ideogram 4 and 4.6 dev
 - **[PAN 2](https://huggingface.co/IFM/PAN2)** by the Institute of Foundation Models (IFM), MBZUAI - the structured description and its prompt guide
+- **[MiniMax H3](https://huggingface.co/MiniMaxAI/MiniMax-H3)** by MiniMax - the video prompt layout and its writing guide, whose examples are used in the tests
 - **[BBox Studio](https://github.com/Haoming02/sd-webui-forge-classic/discussions/1625)** - the ideas for undo, side handles, duplicate, keys and guides
 - **[SillySilk's JSON Builder](https://github.com/Haoming02/sd-webui-forge-classic/discussions/1645)** ([Forge-Neo-Silk-Custom](https://github.com/SillySilk/Forge-Neo-Silk-Custom)) - MOSS Regional LoRA, and the ideas for the LoRA picker, the picture strength, the box type on the frame and the selected box in front
 - **[MOSS Layout](https://github.com/SillySilk/sd-forge-moss-layout)** by SillySilk - the tags and palettes on the boxes, and the idea for snapping

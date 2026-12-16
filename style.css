@@ -1433,3 +1433,278 @@ html.regional-boxes-locked body {
     width: 2px;
     background: var(--color-accent, #f97316);
 }
+
+/* ---- MiniMax H3: the PAN 2 timeline with shots in place of events, and the selected shot's parts under it ---- */
+
+.regional-boxes-h3-head:empty {
+    display: none;
+}
+
+.regional-boxes-h3-line {
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+    padding: 2px 8px;
+    border-left: 3px solid var(--border-color-primary, #888);
+}
+
+.regional-boxes-h3-line b,
+.regional-boxes-h3-line span {
+    white-space: nowrap;
+}
+
+.regional-boxes-h3-line code {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.regional-boxes-h3-line code,
+.regional-boxes-h3-line span,
+.regional-boxes-h3-faint {
+    opacity: 0.75;
+}
+
+.regional-boxes-h3-note {
+    padding: 8px 10px;
+    border: 1px solid var(--border-color-primary, #888);
+    border-left: 4px solid var(--color-accent, #f97316);
+    border-radius: 4px;
+}
+
+/* the text only gives the order of a shot's parts: those have no hard ends. One that says its time starts at a hard line */
+.regional-boxes-h3 .regional-boxes-pan2-seg.loose {
+    border-style: dashed;
+}
+
+.regional-boxes-h3 .regional-boxes-pan2-seg.timed {
+    border-left: 4px solid currentColor;
+}
+
+.regional-boxes-h3 .regional-boxes-pan2-seg.speech,
+.regional-boxes-h3 .regional-boxes-pan2-seg.speech span {
+    color: #000;
+}
+
+.regional-boxes-h3 .regional-boxes-pan2-seg.camera {
+    cursor: grab;
+}
+
+.regional-boxes-h3 .regional-boxes-pan2-seg.moving {
+    opacity: 0.7;
+    z-index: 3;
+    cursor: grabbing;
+}
+
+.regional-boxes-h3-cut {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 1px;
+    background: var(--border-color-primary, #888);
+    pointer-events: none;
+}
+
+.regional-boxes-h3-part {
+    display: grid;
+    grid-template-columns: 22px 4.5em minmax(0, 1fr) auto auto;
+    gap: 6px;
+    align-items: start;
+    padding: 4px;
+    border-radius: 4px;
+}
+
+.regional-boxes-h3-part + .regional-boxes-h3-part {
+    margin-top: 2px;
+}
+
+.regional-boxes-h3-part.selected {
+    outline: 1px solid var(--color-accent, #f97316);
+}
+
+/* Gradio 6 styles every button and field in an HTML block as large ones (.gradio-style): the rows keep their size */
+.regional-boxes .regional-boxes-h3.regional-boxes-pan2 button.gradio-button {
+    padding: 2px 8px;
+    font-size: inherit;
+    font-weight: inherit;
+}
+
+.regional-boxes .regional-boxes-h3.regional-boxes-pan2 input.regional-boxes-pan2-input,
+.regional-boxes .regional-boxes-h3.regional-boxes-pan2 input.regional-boxes-coord {
+    padding: 2px 6px;
+    border-radius: 4px;
+    font: inherit;
+}
+
+.regional-boxes .regional-boxes-h3.regional-boxes-pan2 button.regional-boxes-h3-grip {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    line-height: 26px;
+    opacity: 0.55;
+    cursor: grab;
+    touch-action: none;
+}
+
+.regional-boxes-h3-kind {
+    font-weight: 600;
+    line-height: 26px;
+}
+
+.regional-boxes-h3-body {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: flex-start;
+    min-width: 0;
+}
+
+.regional-boxes-h3 textarea.regional-boxes-grow {
+    min-height: 26px;
+    line-height: 1.4;
+}
+
+.regional-boxes-h3 input.regional-boxes-h3-language {
+    width: 7.5em;
+}
+
+.regional-boxes-h3 input.regional-boxes-coord.regional-boxes-h3-time {
+    width: calc(9ch + 12px);
+}
+
+.regional-boxes-h3-when,
+.regional-boxes-h3-when label {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    line-height: 26px;
+    white-space: nowrap;
+}
+
+.regional-boxes-h3-clip {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px 12px;
+}
+
+.regional-boxes-h3-text summary {
+    cursor: pointer;
+    font-weight: 600;
+}
+
+.regional-boxes-h3-text pre {
+    margin: 4px 0 0;
+    padding: 8px;
+    border: 1px solid var(--border-color-primary, #888);
+    border-radius: 4px;
+    background: var(--background-fill-secondary, transparent);
+    color: inherit;
+    font-size: 0.9em;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.regional-boxes-h3-text mark {
+    background: color-mix(in srgb, var(--color-accent, #f97316) 25%, transparent);
+    color: inherit;
+}
+
+/* while the panel shows the shots (regional-boxes-h3-shown, set by the panel): buttons that look like Forge's own, faded when
+   there is nothing to do, and menus with an arrow. The other formats keep their looks */
+.regional-boxes.regional-boxes-h3-shown button.gradio-button.secondary,
+.regional-boxes.regional-boxes-h3-shown button.gradio-button.primary {
+    border: 1px solid var(--border-color-primary, #888);
+    border-radius: 6px;
+    background: var(--button-secondary-background-fill, rgba(128, 128, 128, 0.3));
+    color: var(--button-secondary-text-color, inherit);
+    cursor: pointer;
+}
+
+.regional-boxes.regional-boxes-h3-shown button.gradio-button.primary {
+    border-color: transparent;
+    background: var(--button-primary-background-fill, #f97316);
+    color: var(--button-primary-text-color, #fff);
+}
+
+.regional-boxes.regional-boxes-h3-shown button.gradio-button:hover:not(:disabled) {
+    border-color: var(--color-accent, #f97316);
+}
+
+.regional-boxes.regional-boxes-h3-shown button.gradio-button:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+/* Gradio gives every field and button in an HTML block a margin below, but for the last one in a row, which then sat lower
+   than its neighbors */
+.regional-boxes.regional-boxes-h3-shown :is(.regional-boxes-top, .regional-boxes-buttons, .regional-boxes-h3) :is(button, input, select, textarea) {
+    margin-bottom: 0 !important;
+}
+
+/* one size for the panel's own buttons: Gradio 6 makes them larger than the fields beside them */
+.regional-boxes.regional-boxes-h3-shown :is(.regional-boxes-top, .regional-boxes-buttons) button.gradio-button {
+    padding: 2px 10px;
+    font-size: inherit;
+    font-weight: inherit;
+}
+
+.regional-boxes.regional-boxes-h3-shown select {
+    appearance: none;
+    padding-right: 22px;
+    background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(-45deg, transparent 50%, currentColor 50%);
+    background-position: right 11px center, right 7px center;
+    background-size: 4px 4px;
+    background-repeat: no-repeat;
+    text-overflow: ellipsis;
+    cursor: pointer;
+}
+
+/* as wide as the format in use, not as the longest name, and never wider than the panel's column */
+.regional-boxes.regional-boxes-h3-shown select.regional-boxes-format {
+    flex: 0 1 auto;
+    field-sizing: content;
+    min-width: 0;
+    max-width: 100%;
+}
+
+/* full screen: one line, before the size; the others part tools a timeline has none of (guides, labels, the picture) */
+.regional-boxes.regional-boxes-h3-shown .regional-boxes-bar-sep ~ .regional-boxes-bar-sep {
+    display: none;
+}
+
+/* words as tall as the room inside the lines, so no letter loses its foot; the selected part's thicker line goes outward */
+.regional-boxes-h3 .regional-boxes-pan2-seg {
+    line-height: 16px;
+}
+
+.regional-boxes-h3 .regional-boxes-pan2-seg.selected {
+    top: 1px;
+    bottom: 1px;
+    padding: 0 3px;
+}
+
+/* the accordion in a narrow column: the time goes under the fields */
+.regional-boxes-h3 {
+    container-type: inline-size;
+}
+
+@container (max-width: 640px) {
+    .regional-boxes-h3-part {
+        grid-template-columns: 22px 4.5em minmax(0, 1fr) auto;
+    }
+
+    .regional-boxes-h3-when {
+        grid-column: 3 / -1;
+        grid-row: 2;
+    }
+
+    .regional-boxes-h3-when.empty {
+        display: none;
+    }
+
+    .regional-boxes-h3-clip {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}

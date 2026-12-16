@@ -5,6 +5,8 @@
 # images"), and moves the Styles picked into the caption of a MOSS-Image layout. Nothing of Forge Neo or reForge is
 # patched.
 #
+# reForge makes videos in a tab of its own, Video: the panel is there too, for the timeline of MiniMax H3.
+#
 # Where the panel is (Settings > Regional Boxes): in its accordion, or in a tab of its own next to Lora and JSON
 # Builder, laid out as a workspace. The tab is an empty Extra Networks page, as Forge Neo's JSON Builder makes its own;
 # the panel moves into it in the browser, and the accordion, which still holds the boxes for "Marks on image", is hidden.
@@ -73,6 +75,7 @@ script_callbacks.on_app_started(on_app_started)
 class RegionalBoxesScript(scripts.Script):
     sorting_priority = 11
     create_group = False
+    media_tabs = ("video",)  # reForge: an instance of its own in the Video tab; Forge Neo has no such tab
 
     def title(self):
         return "Regional Boxes"
@@ -81,12 +84,16 @@ class RegionalBoxesScript(scripts.Script):
         return scripts.AlwaysVisible
 
     def ui(self, is_img2img):
-        tab = "img2img" if is_img2img else "txt2img"
+        # reForge names the tab the script is in; its Video tab is neither txt2img nor img2img
+        video = "video" in getattr(scripts, "MEDIA_TABS", ())
+        tab = "video" if video and self.tabname == "video" else "img2img" if is_img2img else "txt2img"
+        elsewhere = "tab" if video else ""
         layout = "tab" if panel_layout() == "Tab" else "accordion"
-        # in the tab, the accordion stays only for the boxes below: hidden by CSS, as they are
+        # in the tab, the accordion stays only for the boxes below: hidden by CSS, as they are. Open, since Gradio 6
+        # (reForge) builds what is in an accordion only once it is open, and the panel would not be there to move
         classes = ["regional-boxes-tabbed"] if layout == "tab" else []
-        with gr.Accordion("Regional Boxes", open=False, elem_id=f"regional_boxes_{tab}_accordion", elem_classes=classes):
-            gr.HTML(f'<div class="regional-boxes" data-tab="{tab}" data-layout="{layout}"></div>')
+        with gr.Accordion("Regional Boxes", open=layout == "tab", elem_id=f"regional_boxes_{tab}_accordion", elem_classes=classes):
+            gr.HTML(f'<div class="regional-boxes" data-tab="{tab}" data-layout="{layout}" data-video="{elsewhere}"></div>')
             # the boxes for "Marks on image", filled by the panel; hidden by CSS (a hidden Gradio component is not
             # rendered at all, and the panel could not write it)
             data = gr.Textbox(value="", show_label=False, container=False, elem_id=f"regional_boxes_{tab}_data",

@@ -29,7 +29,7 @@
         ref: "ref",           // box edit: from a reference, src_bbox -> tgt_bbox (move, keep, replace)
         remove: "remove",     // box edit: from a reference, src_bbox -> gone
     };
-    const FORMATS = {auto: "auto", coords: "coords", marks: "marks", moss: "moss", ming: "ming", ideogram: "ideogram", pan2: "pan2", none: "none"};
+    const FORMATS = {auto: "auto", coords: "coords", marks: "marks", moss: "moss", ming: "ming", ideogram: "ideogram", pan2: "pan2", h3: "h3", none: "none"};
     // the same names and order as PALETTE in lib_regional_boxes/marks.py: the note names the color the box is drawn in
     const PALETTE = [
         ["red", "#ff0000"], ["blue", "#0050ff"], ["green", "#00b400"], ["yellow", "#ffd400"],
@@ -1467,6 +1467,591 @@
         return joinMoss(buildPan2(model), parts);
     }
 
+    // ---- Shots of a video (MiniMax H3) ----
+    // H3 reads text, not JSON: MiniMax's layout for a video (docs/VIDEO_PROMPT_WRITING_GUIDE_base_en.md) is a line about the
+    // input pictures, when there are any, then three fields:
+    //   integrated_multimodal_description: [Shot 1] ... [Shot 2] At 00:03.500, the camera cuts to ...
+    //   overall_soundscape: ...
+    //   non_diegetic_music: ... (or N/A)
+    // Only the cuts have times. What happens inside a shot is prose, in the order it happens; a spoken line is
+    // <d>[Language] ...</d> after words that say who speaks, with an ID, (S1).
+    //
+    // The panel keeps a shot as its parts: each sentence of action, camera move or spoken line. A part is taken apart into
+    // fields only when the fields give back exactly the text it came from; any other text stays as an action, word for word.
+    // Times are in milliseconds. They are rounded only when written, so the clip can change length and back.
+    //   shot: {start, gap, cut, parts}   gap: the white space before [Shot N]; cut: "the camera cuts to", or ""
+    //   part: {kind: "action", text} | {kind: "camera", move, say, amp, speed, rest, end} | {kind: "speech", lead, lang, line, after}
+    //         how: the amplitude and speed as the prompt said them, where the panel would say it another way ("with medium
+    //         amplitude"); left out once one of them is picked in the panel
+    //         and gap (the white space before it, " " when left out), at (a time said in the text, or null), comma (after it),
+    //         joins / joined (a camera move and the part its sentence goes on with)
+    // The reference layout (Ref2VA, six sections) is recognized and left alone.
+
+    const H3_FPS = 24;
+    // the clip to plan for until Frames says another
+    const H3_FRAMES = 124;
+    const H3_MIN_SHOT = 100;
+    const H3_KEYS = /(?<=^|\s)(integrated_multimodal_description|overall_soundscape|non_diegetic_music)[ \t]*:\s*/gi;
+    const H3_REFERENCE = /(^|\s)(subject_definitions|retention_analysis|detailed_description)[ \t]*:/i;
+    // the guide's lines about the pictures, which the MiniMax H3 extension also adds when it generates
+    const H3_PICTURE_LINE = /^\s*(?:for\s+the\s+target\s+video,\s+at\s+[\d.]+\s+seconds?\s+into\s+the\s+target\s+video|how\s+the\s+reference\s+pictures\s+align\s+with\s+the\s+target\s+video)[^\n]*/i;
+    const H3_CUTS = ["the camera cuts to", "the shot cuts to", "the shot transitions to", "the shot changes to", "the shot switches to",
+        "the shot cross-dissolves to", "the shot fades to", "the shot wipes to"];
+    // the guide's camera moves and how a sentence says each one
+    const H3_MOVES = {
+        "Static Shot": "holds a static shot", "Push In": "pushes in", "Pull Out": "pulls out", "Zoom In": "zooms in", "Zoom Out": "zooms out",
+        "Pan Left": "pans left", "Pan Right": "pans right", "Truck Left": "trucks left", "Truck Right": "trucks right",
+        "Tilt Up": "tilts up", "Tilt Down": "tilts down", "Pedestal Up": "pedestals up", "Pedestal Down": "pedestals down",
+        "Arc Shot": "moves in an arc shot", "Tracking Shot": "moves in a tracking shot", "Shake Slightly": "shakes slightly",
+        "Shake Strongly": "shakes strongly", "POV": "shows a POV shot", "Roll Clockwise": "rolls clockwise",
+        "Roll Counterclockwise": "rolls counterclockwise",
+    };
+    // other ways prompts say them, kept as they are written
+    const H3_SAYS = {
+        "holds static": "Static Shot", "stays static": "Static Shot", "remains static": "Static Shot", "holds still": "Static Shot", "stays still": "Static Shot",
+        "dollies in": "Push In", "dollies out": "Pull Out", "pushes forward": "Push In", "pulls back": "Pull Out",
+        "moves in an arc": "Arc Shot", "arcs": "Arc Shot", "orbits": "Arc Shot", "tracks": "Tracking Shot", "follows": "Tracking Shot",
+    };
+    const H3_SAID = [...Object.entries(H3_MOVES).map(([move, say]) => [say, move]), ...Object.entries(H3_SAYS)].sort((a, b) => b[0].length - a[0].length);
+    const H3_CAMERA = new RegExp(`^(?:the camera) (${H3_SAID.map(([say]) => say).join("|")})(?![\\w-])`
+        + `(?: with (small|medium|large) amplitude(?: at (slow|normal|medium|fast) speed)?| at (slow|normal|medium|fast) speed(?: with (small|medium|large) amplitude)?)?(?![\\w-])`, "i");
+    const H3_AT = /^At (\d+(?:\.\d+)?) seconds?(,?) /;
+    const H3_SPEAKER = /\((S\d+(?:\s*,\s*S\d+)*)\)/g;
+    // the end of a text whose sentence goes on in the next part: "she steps back;"
+    const H3_GOES_ON = /[,;:\u2013\u2014-]$/;
+    // words before a spoken line that show something, so a cut may go straight to them: "a close-up of the woman, who says:"
+    const H3_SHOWS = /[;.]|\b(?:as|while|when|where|who|whose|close-?up|shot|view|angle|insert|pov|saying|speaking|singing|shouting|whispering|asking|answering)\b/i;
+
+    // the clip's length in milliseconds from its Frames: H3 makes 17n + 5 of them, and a number in between runs as the next.
+    // 0 for fewer than 5, which is a still picture
+    function h3Duration(frames) {
+        const n = Math.round(Number(frames)) || 0;
+        return n < 5 ? 0 : (Math.ceil((n - 5) / 17) * 17 + 5) / H3_FPS * 1000;
+    }
+
+    // 3500 -> "00:03.500"
+    function h3Stamp(ms) {
+        const t = Math.max(0, Math.round(ms));
+        const pad = (v, n) => String(v).padStart(n, "0");
+        return `${pad(Math.floor(t / 60000), 2)}:${pad(Math.floor(t / 1000) % 60, 2)}.${pad(t % 1000, 3)}`;
+    }
+
+    // "00:03.500" or plain seconds, "3.5" -> 3500; null for anything else
+    function parseH3Stamp(text) {
+        const m = /^\s*(?:(\d+):)?(\d+(?:[.,]\d+)?)\s*s?\s*$/.exec(String(text || ""));
+        return m ? Math.round((Number(m[1] || 0) * 60 + Number(m[2].replace(",", "."))) * 1000) : null;
+    }
+
+    // a time said inside a shot: "7", "3.25"; one moved by a new clip length has one decimal
+    function h3Seconds(ms) {
+        const exact = Math.abs(ms / 10 - Math.round(ms / 10)) < 1e-6;
+        return String(Number((ms / 1000).toFixed(exact ? 2 : 1)));
+    }
+
+    function h3SpeakersOf(part) {
+        const found = [...String(part.lead || "").matchAll(H3_SPEAKER)];
+        return found.length ? found[found.length - 1][1].split(",").map((s) => s.trim()) : [];
+    }
+
+    // the IDs in order, S1 first, each one once
+    function h3Sorted(ids) {
+        return [...new Set(ids)].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
+    }
+
+    // the model's speakers: those of its spoken lines
+    function h3Speakers(model) {
+        return h3Sorted(model.shots.flatMap((s) => s.parts.flatMap(h3SpeakersOf)));
+    }
+
+    // every ID a text gives: "a tall woman with a red glove (S1)"
+    function h3Ids(text) {
+        return [...String(text || "").matchAll(H3_SPEAKER)].flatMap((m) => m[1].split(",").map((s) => s.trim()));
+    }
+
+    // the IDs a part gives, in an action as in the words around a spoken line (not in the line itself)
+    function h3IdsOf(part) {
+        return h3Ids(part.kind === "action" ? part.text : part.kind === "camera" ? part.rest : `${part.lead} ${part.after || ""}`);
+    }
+
+    // everyone the clip gives an ID, whether they speak or not
+    function h3Known(model) {
+        return h3Sorted([...h3Ids(model.intro), ...model.shots.flatMap((s) => s.parts.flatMap(h3IdsOf))]);
+    }
+
+    // a camera move's amplitude and speed, in the guide's words and order; medium and normal are left out, as it asks
+    function h3How(part) {
+        return `${part.amp ? ` with ${part.amp} amplitude` : ""}${part.speed ? ` at ${part.speed} speed` : ""}`;
+    }
+
+    // a part as it is written in the prompt
+    function h3PartText(part) {
+        const timed = typeof part.at === "number";
+        const s = timed ? h3Seconds(part.at) : "";
+        const when = timed ? `At ${s} ${s === "1" ? "second" : "seconds"}${part.comma || ""} ` : "";
+        if (part.kind === "camera") {
+            const rest = part.rest || "";
+            return `${when}${timed || part.lower ? "the" : "The"} camera ${part.say || H3_MOVES[part.move]}${part.how ?? h3How(part)}${rest && !/^[,.;:]/.test(rest) ? " " : ""}${rest}${part.end || ""}`;
+        }
+        if (part.kind === "speech") {
+            return `${when}${part.lead}${part.lead ? " " : ""}<d>${part.lang ? `[${part.lang}] ` : ""}${part.line}</d>${part.after || ""}`;
+        }
+        return `${when}${part.text}`;
+    }
+
+    function h3PartsText(parts) {
+        let out = "";
+        for (const part of parts) {
+            const text = h3PartText(part);
+            if (text.trim()) out += (out ? part.gap ?? " " : "") + text;
+        }
+        return out;
+    }
+
+    // where the sentence that starts at i ends in text: after its . ! or ? and any closing quote, when a new one follows
+    function h3SentenceEnd(text, i) {
+        for (let j = i; j < text.length; j++) {
+            if (text[j] === "\n") return j;
+            if (!".!?…".includes(text[j])) continue;
+            let end = j + 1;
+            while (end < text.length && "\"'”’)]".includes(text[end])) end += 1;
+            if (end >= text.length) return end;
+            if (!/\s/.test(text[end]) || /\b(?:Mr|Mrs|Ms|Dr|St|vs)\.$/.test(text.slice(i, j + 1))) continue;
+            const next = text.slice(end).trimStart()[0];
+            if (next === undefined || !/[a-zß-öø-ÿ,;:)]/.test(next)) return end;
+        }
+        return text.length;
+    }
+
+    // one piece of a shot's text as a part; gap and text are kept exactly
+    function h3Part(text, gap) {
+        const plain = {kind: "action", text, at: null, gap};
+        const time = H3_AT.exec(text);
+        const base = {at: time ? Math.round(Number(time[1]) * 1000) : null, comma: time ? time[2] : "", gap};
+        const body = time ? text.slice(time[0].length) : text;
+        let part = {...base, kind: "action", text: body};
+        const open = body.indexOf("<d>"), close = body.indexOf("</d>");
+        if (open >= 0 && close > open) {
+            const said = /^(?:\[([^\]]*)\] )?([\s\S]*)$/.exec(body.slice(open + 3, close));
+            part = {...base, kind: "speech", lead: body.slice(0, open).replace(/ $/, ""), lang: said[1] || "", line: said[2], after: body.slice(close + 4)};
+        } else {
+            const m = H3_CAMERA.exec(body);
+            if (m) {
+                const say = m[1];
+                const move = H3_SAID.find(([s]) => s.toLowerCase() === say.toLowerCase())[1];
+                const tail = body.slice(m[0].length), end = /[^.]\.$|^\.$/.test(tail) ? "." : "";
+                const rest = end ? tail.slice(0, -1) : tail;
+                const named = (word) => (/^(?:medium|normal)$/i.test(word || "") ? "" : (word || "").toLowerCase());
+                part = {...base, kind: "camera", move, say: H3_MOVES[move] === say ? "" : say, amp: named(m[2] || m[5]), speed: named(m[3] || m[4]),
+                    rest: rest.replace(/^ /, ""), end, lower: !time && body[0] === "t"};
+                const how = m[0].slice(m[0].indexOf(say) + say.length);
+                if (how !== h3How(part)) part.how = how;
+            }
+        }
+        // anything the fields do not give back exactly stays as it was written
+        return h3PartText(part) === text ? part : plain;
+    }
+
+    // a shot's text, after its cut, as parts: one per sentence, a spoken line with the words around it
+    function h3Parse(text) {
+        const parts = [];
+        let pos = 0;
+        while (pos < text.length) {
+            const gap = /^\s*/.exec(text.slice(pos))[0];
+            pos += gap.length;
+            if (pos >= text.length) break;
+            let end = h3SentenceEnd(text, pos);
+            const open = text.indexOf("<d>", pos);
+            const close = open >= 0 && open < end ? text.indexOf("</d>", open) : -1;
+            let from = pos, lead = gap;
+            if (close >= 0) {
+                // "The camera pushes in as the baker (S1) says: <d>": the camera move is a part of its own
+                const head = H3_CAMERA.exec(text.slice(pos, open));
+                if (head && /^(?:\s+(?:as|while|until|and|when|before|then)\s|,)/.test(text.slice(pos + head[0].length, open))) {
+                    parts.push({...h3Part(head[0], gap), joins: true});
+                    from = pos + head[0].length;
+                    lead = /^\s*/.exec(text.slice(from))[0];
+                    from += lead.length;
+                }
+                end = close + 4;
+                // what follows in the same sentence goes with the line ("while his lips remain closed"), unless it leads
+                // to another spoken line
+                const after = /^\s*[a-zß-öø-ÿ.,;:)!?…—–-]/.test(text.slice(end)) ? h3SentenceEnd(text, end) : end;
+                const again = text.indexOf("<d>", end);
+                if (after > end && (again < 0 || again >= after)) end = after;
+            } else if (open >= 0 && open < end) {
+                // a spoken line that never closes
+                end = text.length;
+            }
+            parts.push({...h3Part(text.slice(from, end), lead), ...(from > pos ? {joined: true} : {})});
+            pos = end;
+        }
+        return parts;
+    }
+
+    // the description as shots. [Shot N] begins one where its number is the next one due, or where a time
+    // follows it: "the man from [Shot 1]" is only a mention
+    function h3Shots(body) {
+        const found = [];
+        const marker = /\[Shot\s+(\d+)\]/gi;
+        for (let m = marker.exec(body); m; m = marker.exec(body)) {
+            const after = marker.lastIndex;
+            const time = /^\s*At\s+(\d+):(\d{1,2}(?:\.\d+)?)(?!\d)\s*,?\s*/i.exec(body.slice(after));
+            const before = body.slice(0, m.index).trimEnd();
+            const due = Number(m[1]) === found.length + 1 && !/(?:\b(?:from|in|of|to|and|or|for|by|with|see)|[(,])$/i.test(before);
+            if (due || (time && Number(m[1]) !== 1)) {
+                if (!found.length && Number(m[1]) !== 1) found.push({at: 0, text: 0, start: 0});
+                const timed = time && found.length > 0;
+                found.push({at: m.index, text: after + (timed ? time[0].length : 0), start: timed ? Math.round((Number(time[1]) * 60 + Number(time[2])) * 1000) : null});
+            }
+        }
+        if (!found.length) found.push({at: 0, text: 0, start: 0});
+        const intro = body.slice(0, found[0].at).trim();
+        const shots = found.map((f, k) => {
+            const raw = body.slice(f.text, k + 1 < found.length ? found[k + 1].at : body.length);
+            let text = raw.trim();
+            const cut = k > 0 ? H3_CUTS.find((c) => text.startsWith(`${c} `)) || "" : "";
+            if (cut) text = text.slice(cut.length + 1);
+            const gap = /\s*$/.exec(body.slice(0, f.at))[0] || " ";
+            return {start: k > 0 ? f.start : 0, gap, cut, parts: h3Parse(text)};
+        });
+        return {intro, shots};
+    }
+
+    function h3Shot(start, cut) {
+        return {start, gap: " ", cut: cut || "", parts: []};
+    }
+
+    function newH3() {
+        return {intro: "", shots: [h3Shot(0)], sound: "", music: ""};
+    }
+
+    // the prompt taken apart: reference (it has the six sections of the reference layout), pre (what comes before the
+    // description: the line about the pictures), the three fields (null for one it does not have), rest (what follows the
+    // last field, after a blank line) and Forge's tags. fields: it has at least one of the field names or a [Shot 1]
+    function h3Parts(prompt) {
+        const source = String(prompt || "");
+        const tags = uniqueTags(source.match(NETWORK_TAG) || []);
+        const text = source.replace(new RegExp(`[ \\t]*${NETWORK_TAG.source}`, "gi"), "").trim();
+        const out = {reference: H3_REFERENCE.test(text), fields: false, pre: "", body: "", sound: null, music: null, rest: "", tags};
+        const keys = [...text.matchAll(H3_KEYS)];
+        let lead = keys.length ? text.slice(0, keys[0].index).trim() : text;
+        keys.forEach((m, i) => {
+            const name = m[1].toLowerCase();
+            let value = text.slice(m.index + m[0].length, i + 1 < keys.length ? keys[i + 1].index : text.length).trim();
+            if (i === keys.length - 1 && name !== "integrated_multimodal_description") {
+                const blank = /\n[ \t]*\n/.exec(value);
+                if (blank) {
+                    out.rest = value.slice(blank.index).trim();
+                    value = value.slice(0, blank.index).trim();
+                }
+            }
+            const key = {integrated_multimodal_description: "body", overall_soundscape: "sound", non_diegetic_music: "music"}[name];
+            // a field written twice keeps both texts
+            out[key] = [out[key], value].filter(Boolean).join(" ");
+        });
+        out.fields = keys.length > 0 || /^\s*\[Shot\s+1\]/im.test(text);
+        if (keys.some((m) => m[1].toLowerCase() === "integrated_multimodal_description")) {
+            out.pre = lead;
+        } else {
+            const line = H3_PICTURE_LINE.exec(lead);
+            if (line) {
+                out.pre = line[0].trim();
+                lead = lead.slice(line[0].length).trim();
+            }
+            out.body = lead;
+        }
+        return out;
+    }
+
+    // the panel's shots from a prompt, times as written; a plain prompt becomes Shot 1. null for the reference layout.
+    // duration, when given, is the clip to spread the shots over if none of them says its time
+    function readH3(prompt, duration) {
+        const parts = h3Parts(prompt);
+        if (parts.reference) return null;
+        const {intro, shots} = h3Shots(parts.body);
+        // a shot without a time, or one not after the shot before it, gets a place of its own
+        const sure = shots.filter((s) => s.start !== null);
+        const step = sure.length > 1 ? Math.max(H3_MIN_SHOT, sure[sure.length - 1].start / (sure.length - 1)) : duration ? duration / shots.length : 2000;
+        let untimed = 0;
+        shots.forEach((s, k) => {
+            if (k === 0) return;
+            const last = shots[k - 1].start;
+            if (s.start !== null && s.start > last) return;
+            const next = shots.slice(k + 1).find((x) => x.start !== null && x.start > last);
+            s.start = Math.round(next ? (last + next.start) / 2 : last + step);
+            untimed += 1;
+        });
+        return {intro, shots, sound: parts.sound || "", music: /^n\/a\.?$/i.test(parts.music || "") ? "" : parts.music || "", untimed};
+    }
+
+    function h3ShotText(shot, k) {
+        const text = h3PartsText(shot.parts);
+        return `[Shot ${k + 1}]${k ? ` At ${h3Stamp(shot.start)},` : ""}${shot.cut && k ? ` ${shot.cut}` : ""}${text ? ` ${text}` : ""}`;
+    }
+
+    // the three fields. An empty soundscape is left out, since N/A there asks for silence; empty music is N/A
+    function buildH3(model) {
+        const shots = model.shots.map((s, k) => `${k ? s.gap || " " : ""}${h3ShotText(s, k)}`).join("");
+        const intro = trimmed(model.intro);
+        return [`integrated_multimodal_description: ${intro ? `${intro}${model.shots[0].gap || " "}` : ""}${shots}`,
+            trimmed(model.sound) ? `overall_soundscape: ${trimmed(model.sound)}` : "",
+            `non_diegetic_music: ${trimmed(model.music) || "N/A"}`].filter(Boolean).join("\n\n");
+    }
+
+    // what follows the fields in the prompt: words, then Forge's tags (the panel's Additional prompt)
+    function h3Extra(prompt) {
+        const parts = h3Parts(prompt);
+        return [parts.rest, parts.tags.join(" ")].filter(Boolean).join(" ");
+    }
+
+    // the scene the prompt describes, to tell one from another: "" for none. The line about the pictures, what follows the
+    // fields and Forge's tags are no part of it, so they may change without it
+    function h3Scene(prompt) {
+        const parts = h3Parts(prompt);
+        return parts.fields || parts.body ? JSON.stringify([parts.body, parts.sound, parts.music]) : "";
+    }
+
+    // the prompt with the panel's fields in place of its own. What comes before them (the line about the pictures) stays;
+    // after them options.extra (else what followed already) and the Forge tags the extra lacks. A prompt in the reference
+    // layout comes back as it was
+    function writeH3(prompt, model, options) {
+        const parts = h3Parts(prompt);
+        if (parts.reference) return String(prompt || "");
+        let rest = parts.rest, tags = parts.tags;
+        if (options && typeof options.extra === "string") {
+            rest = options.extra.trim();
+            tags = tagsToKeep(tags, rest, options.seenExtra);
+        }
+        const fields = buildH3(model);
+        tags = uniqueTags(tags).filter((t) => !namesNetwork(`${fields} ${rest}`, t));
+        // only tags go on the line of the music; words would read as more of it
+        const words = splitTags(rest).text;
+        const end = [rest, tags.join(" ")].filter(Boolean).join(" ");
+        return [parts.pre, fields + (end ? (words ? "\n\n" : " ") + end : "")].filter(Boolean).join("\n\n");
+    }
+
+    // ---- changes to the shots ----
+
+    function h3End(model, k, duration) {
+        return k + 1 < model.shots.length ? model.shots[k + 1].start : duration;
+    }
+
+    function copyH3(model) {
+        return {...model, shots: model.shots.map((s) => ({...s, parts: s.parts.map((p) => ({...p}))}))};
+    }
+
+    // the shots of a clip of from ms fitted to one of to ms: every time keeps its share of the clip
+    function fitH3(model, from, to) {
+        const out = copyH3(model);
+        const n = out.shots.length, least = Math.min(H3_MIN_SHOT, to / n);
+        out.shots.forEach((s, k) => {
+            if (k) s.start = Math.min(Math.max(s.start * to / from, out.shots[k - 1].start + least), to - (n - k) * least);
+            for (const p of s.parts) if (typeof p.at === "number") p.at = p.at * to / from;
+        });
+        return out;
+    }
+
+    // the length the shots of a prompt need when they pass the clip's end: half a shot more than the last cut
+    function h3Length(model, duration) {
+        const last = model.shots[model.shots.length - 1].start;
+        return last < duration ? duration : last + last / Math.max(1, model.shots.length - 1) / 2;
+    }
+
+    // how long a line takes to say, in ms: about 2.8 words a second, or 6 characters where words are not spaced
+    function h3SpeechTime(line) {
+        const text = String(line || "").replace(/<[^>]*>/g, " ");
+        const dense = (text.match(/[぀-ヿ㐀-鿿가-힯]/g) || []).length;
+        return dense / 6 * 1000 + wordCount(text.replace(/[぀-ヿ㐀-鿿가-힯]/g, " ")) / 2.8 * 1000;
+    }
+
+    // where each part of a shot that runs from a to b is drawn: one after another by how much they say, each part that
+    // says its time at that time. A guess but for those: the text only gives the order
+    function layoutH3(parts, a, b) {
+        const weight = (p) => (p.kind === "speech" ? Math.max(800, h3SpeechTime(p.line)) : p.kind === "camera" ? 700 : 400 + wordCount(p.text) * 60);
+        const out = [];
+        for (let i = 0; i < parts.length;) {
+            let j = i + 1;
+            while (j < parts.length && typeof parts[j].at !== "number") j += 1;
+            const clip = (t) => Math.min(b, Math.max(a, t));
+            let from = typeof parts[i].at === "number" ? clip(parts[i].at) : a;
+            const to = Math.max(from, j < parts.length ? clip(parts[j].at) : b);
+            const total = parts.slice(i, j).reduce((sum, p) => sum + weight(p), 0);
+            // a lone short part does not fill a long shot
+            const scale = Math.min(1, (to - from) / total) || 0;
+            for (; i < j; i++) {
+                const end = from + weight(parts[i]) * scale;
+                out.push({from, to: end});
+                from = end;
+            }
+        }
+        return out;
+    }
+
+    const H3_LOWER = /^(The|A|An|She|He|They|It|Both|Her|His|Their|Its|Two|Three|Several|One|We|As|In|On|From)(?=\s)/;
+
+    // a text's first letter where a sentence goes on ("the camera cuts to a close-up") or begins; names stay as they are
+    function h3Case(text, begins) {
+        return begins ? text.replace(/^[a-zß-öø-ÿ]/, (c) => c.toUpperCase()) : text.replace(H3_LOWER, (w) => w[0].toLowerCase() + w.slice(1));
+    }
+
+    // whether the sentence of a part goes on in the next one
+    function h3GoesOn(part) {
+        return !!part && H3_GOES_ON.test(trimmed(h3PartText(part)));
+    }
+
+    // whether part j of shot k goes on with a sentence: after "the camera cuts to", a time, a camera move it belongs to or
+    // a part that ends in ";"
+    function h3Inside(shot, j, k) {
+        const p = shot.parts[j];
+        return (j === 0 && k > 0) || typeof p.at === "number" || !!p.joined || h3GoesOn(shot.parts[j - 1]);
+    }
+
+    // a part's first letter, where it begins a sentence and where it goes on with one
+    function h3Begin(part, begins) {
+        if (part.kind === "action") part.text = h3Case(part.text, begins);
+        else if (part.kind === "speech") part.lead = h3Case(part.lead, begins);
+        else part.lower = !begins;
+    }
+
+    // the first letters of a shot's parts, after one was moved, added or given a time
+    function tidyH3(shot, k) {
+        shot.parts.forEach((p, i) => {
+            const before = shot.parts[i - 1], next = shot.parts[i + 1];
+            // a camera move and the words its sentence goes on with: apart, each is a sentence of its own
+            if (p.joined && !before?.joins) delete p.joined;
+            if (p.joins && !next?.joined) delete p.joins;
+            if (i === 0) delete p.gap;
+            else if (!p.gap && !p.joined) p.gap = " ";
+            h3Begin(p, !h3Inside(shot, i, k));
+            if (p.kind === "camera" && !p.joins && !p.end && !/[.!?]$/.test(p.rest || "")) p.end = ".";
+        });
+        return shot;
+    }
+
+    function splitH3(model, k, duration) {
+        const shot = model.shots[k], end = h3End(model, k, duration);
+        const mid = Math.round((shot.start + end) / 200) * 100;
+        const at = mid > shot.start && mid < end ? mid : (shot.start + end) / 2;
+        const spans = layoutH3(shot.parts, shot.start, end);
+        const n = Math.max(shot.parts.length ? 1 : 0, spans.filter((s, i) => (typeof shot.parts[i].at === "number" ? shot.parts[i].at : (s.from + s.to) / 2) < at).length);
+        const next = {...h3Shot(at, H3_CUTS[0]), parts: shot.parts.splice(n)};
+        model.shots.splice(k + 1, 0, next);
+        tidyH3(shot, k);
+        tidyH3(next, k + 1);
+    }
+
+    function mergeH3(model, k) {
+        const [next] = model.shots.splice(k + 1, 1);
+        model.shots[k].parts.push(...next.parts);
+        tidyH3(model.shots[k], k);
+    }
+
+    // the shot before takes the time of a deleted one (the next one, when it is the first)
+    function deleteH3(model, k) {
+        model.shots.splice(k, 1);
+        if (k > 0) return;
+        Object.assign(model.shots[0], {start: 0, cut: ""});
+        tidyH3(model.shots[0], 0);
+    }
+
+    // part j of shot k put at t ms: in the shot that is there, before the first part drawn after it. Returns its new place
+    function moveH3(model, k, j, t, duration) {
+        const [part] = model.shots[k].parts.splice(j, 1);
+        let to = model.shots.findIndex((s, i) => t < h3End(model, i, duration));
+        if (to < 0) to = model.shots.length - 1;
+        const shot = model.shots[to];
+        if (typeof part.at === "number") part.at = t;
+        const spans = layoutH3(shot.parts, shot.start, h3End(model, to, duration));
+        let at = spans.findIndex((s, i) => (typeof shot.parts[i].at === "number" ? shot.parts[i].at : (s.from + s.to) / 2) > t);
+        if (at < 0) at = shot.parts.length;
+        shot.parts.splice(at, 0, part);
+        if (to !== k) tidyH3(model.shots[k], k);
+        tidyH3(shot, to);
+        return [to, at];
+    }
+
+    // the words before a new spoken line of who ("S2")
+    function h3Lead(who) {
+        return `The speaker (${who}) says:`;
+    }
+
+    // a spoken line given to another speaker: the ID changes in the words before it, or joins them. "" takes it out
+    function speakerH3(part, who) {
+        if (!who) {
+            part.lead = part.lead.replace(/\s*\(S\d+(?:\s*,\s*S\d+)*\)/g, "");
+        } else if (h3SpeakersOf(part).length) {
+            let last = -1;
+            for (const m of part.lead.matchAll(H3_SPEAKER)) last = m.index;
+            part.lead = part.lead.slice(0, last) + part.lead.slice(last).replace(/\([^)]*\)/, `(${who})`);
+        } else if (!trimmed(part.lead) || trimmed(part.lead) === "The speaker says:") {
+            part.lead = h3Lead(who);
+        } else {
+            part.lead = part.lead.replace(/\s*([:,.]?)\s*$/, ` (${who})$1`);
+        }
+    }
+
+    // ---- undo in the H3 editor: the shots as they were, with the length of clip they were placed in ----
+
+    function saveH3(st) {
+        return {model: copyH3(st.model), duration: st.duration, selected: st.selected, part: st.part, extra: st.extra};
+    }
+
+    // a saved state back in the editor's: the shots fitted to the clip's length now. What the prompt holds is not undone
+    function restoreH3(st, saved) {
+        const model = saved.duration === st.duration ? copyH3(saved.model) : fitH3(saved.model, saved.duration, st.duration);
+        return Object.assign(st, {model, selected: saved.selected, part: saved.part, extra: saved.extra, extraEdited: saved.extra !== st.seenExtra});
+    }
+
+    // what MiniMax's guide asks that the shots do not do yet, one line each; pre is what the prompt has before them
+    function checkH3(model, duration, pre) {
+        // the IDs given so far, by an action or by the words before a line
+        const out = [], met = new Set(h3Ids(model.intro));
+        model.shots.forEach((s, k) => {
+            const name = `Shot ${k + 1}`, end = h3End(model, k, duration);
+            if (!h3PartsText(s.parts)) {
+                out.push(`${name} says nothing.`);
+                return;
+            }
+            const first = s.parts[0];
+            if (s.cut && k && (first.kind === "camera" || (first.kind === "speech" && !H3_SHOWS.test(first.lead)))) out.push(`${name} starts with "${s.cut}": put an action first that says what it shows.`);
+            let last = s.start, speech = 0;
+            for (const p of s.parts) {
+                if (typeof p.at === "number") {
+                    if (p.at < s.start || p.at >= end) out.push(`${name} says "${h3Seconds(p.at)} seconds", a time outside it.`);
+                    else if (p.at < last) out.push(`${name} says its times out of order.`);
+                    last = p.at;
+                }
+                if (p.kind !== "speech") {
+                    h3IdsOf(p).forEach((who) => met.add(who));
+                    continue;
+                }
+                speech += h3SpeechTime(p.line);
+                if (!trimmed(p.line)) out.push(`${name} has a spoken line with no words.`);
+                for (const who of h3SpeakersOf(p)) {
+                    if (!met.has(who) && trimmed(p.lead) === h3Lead(who)) out.push(`Say who ${who} is the first time they speak: age, look and voice.`);
+                }
+                h3IdsOf(p).forEach((who) => met.add(who));
+            }
+            if (speech > (end - s.start) * 1.25) out.push(`${name} lasts ${h3Seconds(end - s.start)} s and its lines take about ${h3Seconds(Math.round(speech / 100) * 100)} s to say.`);
+        });
+        if (!trimmed(model.sound)) out.push("Soundscape is empty: say what we hear, or N/A for silence.");
+        const line = H3_PICTURE_LINE.exec(pre || "");
+        const marks = line ? [...line[0].matchAll(/from \[?Shot (\d+)\]?\) aligns with the (\d+(?:\.\d+)?)-second/gi)] : [];
+        const mark = marks[marks.length - 1];
+        if (mark && Number(mark[2]) > 0 && (Math.abs(Number(mark[2]) - duration / 1000) > 0.02 || Number(mark[1]) !== model.shots.length)) {
+            out.push(`The line about the pictures puts the last one at ${mark[2]} s of Shot ${mark[1]}, and the clip ends at ${(duration / 1000).toFixed(2)} s in Shot ${model.shots.length}.`);
+        }
+        return out;
+    }
+
+    // a MiniMax H3 checkpoint that makes videos: not MiniMax-H3-Image nor P-H3-Image, which only make still pictures
+    function isH3Video(preset, checkpoint) {
+        const name = String(checkpoint || "");
+        if (/(?<![a-z])p[\s_.-]?h3(?![a-z0-9])|h3[\s_.-]*(?:image|img)(?![\s_.-]*(?:to|2))/i.test(name)) return false;
+        if (/minimax[\s_.-]*h3(?![0-9])|fast[\s_.-]?h3(?![0-9])|(?<![a-z0-9])h3(?![a-z0-9])/i.test(name)) return true;
+        return preset === "h3";
+    }
+
     // the architecture of the UI preset called name, in lowercase: from archs (each preset's name and its architecture,
     // lib_regional_boxes/presets.py), or the name itself when archs does not have it. Since Forge Neo's preset rewrite
     // the dropdown shows a preset's name ("PAN 2", or one made in the Preset Editor); before it, the architecture ("pan2")
@@ -1477,10 +2062,10 @@
     }
 
     // Auto: coordinates for FLUX 3, marks for Qwen-Image 2.1, layout JSON for MOSS-Image, layers for Ming-Image, a JSON
-    // caption for Ideogram 4 and 4.6, a world-state caption for PAN 2,
+    // caption for Ideogram 4 and 4.6, a world-state caption for PAN 2, shots for MiniMax H3 (its video models only),
     // nothing for the other models. preset is the UI preset's architecture (presetArch), not its name
     function resolveFormat(choice, preset, checkpoint) {
-        if ([FORMATS.coords, FORMATS.marks, FORMATS.moss, FORMATS.ming, FORMATS.ideogram, FORMATS.pan2].includes(choice)) return choice;
+        if ([FORMATS.coords, FORMATS.marks, FORMATS.moss, FORMATS.ming, FORMATS.ideogram, FORMATS.pan2, FORMATS.h3].includes(choice)) return choice;
         const loaded = `${preset || ""} ${checkpoint || ""}`;
         if (preset === "pan2" || /(?<![a-z])pan[\s_.-]?2(?!\d)/i.test(checkpoint || "")) return FORMATS.pan2;
         if (/flux[-_.]?3/i.test(loaded)) return FORMATS.coords;
@@ -1489,6 +2074,7 @@
         if (preset === "ideogram" || preset === "ideogram4" || /ideogram/i.test(checkpoint || "")) return FORMATS.ideogram;
         // "ming" as a word of its own: not the one in "streaming" or "warming"
         if (preset === "ming" || /(?<![a-z])ming(?![a-z])/i.test(checkpoint || "")) return FORMATS.ming;
+        if (isH3Video(preset, checkpoint)) return FORMATS.h3;
         return FORMATS.none;
     }
 
@@ -1502,7 +2088,11 @@
         snapTargets, snapMove, snapPoint, clampView, zoomView,
         cardPrompt, hasNetwork, toggleNetwork,
         PAN2_CAMERA, pan2Id, pan2Duration, pan2Range, parsePan2Range, newPan2, pan2Object, buildPan2, parsePan2, pan2Parts, pan2Extra, readPan2,
-        fitPan2, checkPan2, writePan2, presetArch, resolveFormat};
+        fitPan2, checkPan2, writePan2,
+        H3_MOVES, H3_CUTS, h3Duration, h3Stamp, parseH3Stamp, h3Seconds, h3PartText, h3Parse, h3Parts, h3Speakers, h3SpeakersOf, h3Known, newH3, readH3, buildH3,
+        h3Extra, h3Scene, writeH3, h3Length, fitH3, copyH3, h3SpeechTime, layoutH3, tidyH3, splitH3, mergeH3, deleteH3, moveH3, h3Lead, speakerH3, checkH3,
+        saveH3, restoreH3,
+        presetArch, resolveFormat};
     if (typeof module !== "undefined" && module.exports) {
         module.exports = api;
         return;
@@ -1537,7 +2127,8 @@
     const LABELS = {place: "place", add: "add new", ref: "from reference", remove: "remove"};
     const FORMAT_LABELS = {auto: "Auto (by the loaded model)", coords: "FLUX 3 Image Klein (coordinates in the prompt)", marks: "Qwen-Image 2.1 (marks on the picture)",
         moss: "MOSS-Image (layout JSON in the prompt)", ming: "Ming-Image (layers JSON in the prompt)",
-        ideogram: "Ideogram 4 / 4.6 (JSON caption in the prompt)", pan2: "PAN 2 (timeline of the clip in the prompt)"};
+        ideogram: "Ideogram 4 / 4.6 (JSON caption in the prompt)", pan2: "PAN 2 (timeline of the clip in the prompt)",
+        h3: "MiniMax H3 video (timeline of the shots in the prompt)"};
 
     function el(tag, attrs, ...children) {
         const node = document.createElement(tag);
@@ -2312,6 +2903,668 @@
         return {node, render, fit, write, read, clear, warnings, forgetNote};
     }
 
+    // ---- the MiniMax H3 editor: a timeline of shots with their camera moves, actions and spoken lines, the selected shot's
+    // parts below it, and the sound of the whole clip ----
+    // ctx: prompt() the prompt's textarea, duration() the clip's length in milliseconds (from Frames), 0 while Frames asks for
+    // a still picture: the timeline then keeps the length it had; changed() after
+    // anything that may change the warnings, remembered() after a change that can be undone, lora the LoRA picker
+
+    const H3_COLORS = ["#f87171", "#60a5fa", "#4ade80", "#fbbf24", "#c084fc", "#fb923c", "#22d3ee", "#f472b6"];
+    const H3_LANGUAGES = ["English", "Portuguese", "Spanish", "French", "German", "Italian", "Japanese", "Korean", "Chinese", "Cantonese", "Russian", "Arabic", "Hindi"];
+    const H3_KINDS = {action: "Action", camera: "Camera", speech: "Speech"};
+    let h3Editors = 0;
+
+    function createH3Editor(ctx) {
+        // model: the shots and the two sound fields; duration: the clip's length they are placed in; selected: the shot
+        // shown below the timeline; part: the part selected in it
+        // written: the fields the panel last wrote or read, to tell when the prompt was changed by hand
+        // seen: the scene in the prompt the panel last wrote or read (h3Scene); asked: one a Write would have replaced
+        // unread, so that a second Write does it; alert: says so
+        // note, extra, extraEdited, seenExtra: as in the PAN 2 editor
+        const st = {model: newH3(), duration: ctx.duration() || h3Duration(H3_FRAMES), selected: 0, part: -1, written: null, seen: null, asked: null, alert: "", note: "", extra: "",
+            extraEdited: false, seenExtra: "", textOpen: false, reference: false, pre: ""};
+        const node = el("div", {class: "regional-boxes-pan2 regional-boxes-h3"});
+        const languages = `regional-boxes-h3-languages-${h3Editors++}`;
+        const clipLength = () => ctx.duration() || st.duration;
+        const snap = (ms) => Math.round(ms / H3_MIN_SHOT) * H3_MIN_SHOT;
+        const shotOf = () => st.model.shots[st.selected];
+        const endOf = (k) => h3End(st.model, k, st.duration);
+        const color = (who) => H3_COLORS[(Number(who.slice(1)) - 1 + H3_COLORS.length) % H3_COLORS.length];
+        const seconds = (ms) => `${h3Seconds(Math.round(ms / 10) * 10)} s`;
+        const button = (label, title, onclick, disabled) => el("button", {class: "secondary gradio-button", title, disabled, onclick: (ev) => { ev.preventDefault(); onclick(); }}, label);
+        // undo and redo, as for the boxes: the state before each change; typing in one field is one step
+        const history = createHistory();
+        // what keeps the fields of the selected shot's parts as the parts are, when a change elsewhere reaches them
+        let follows = [];
+        let held = null, head, timelineNode, shotNode, textNode, track = null;
+
+        function render() {
+            st.selected = Math.min(st.selected, st.model.shots.length - 1);
+            if (st.reference) {
+                node.replaceChildren(el("div", {class: "regional-boxes-h3-note"}, "The prompt uses the six-section reference layout (subject_definitions to "
+                    + "non_diegetic_music). The timeline does not edit this layout, so Write to prompt is off and the prompt stays as it is."));
+                return;
+            }
+            [head, timelineNode, shotNode, textNode] = [headPart(), timeline(), shotEditor(), textPart()];
+            node.replaceChildren(head, timelineNode, shotNode, clipPart(), textNode);
+        }
+
+        function remember(key = null, before = saveH3(st)) {
+            history.remember(before, key);
+            ctx.remembered();
+        }
+        node.addEventListener("input", (ev) => remember(ev.target), true);
+
+        // a step that changed nothing (a drag let go where it began, a time typed and refused) is passed over
+        function step(back) {
+            const same = (saved) => saved.extra === st.extra && JSON.stringify(saved.model) === JSON.stringify(st.model);
+            let saved;
+            do saved = back ? history.undo(saveH3(st)) : history.redo(saveH3(st)); while (saved && same(saved));
+            if (!saved) return;
+            held = null;
+            restoreH3(st, saved);
+            changed();
+        }
+
+        function redraw(old, next) {
+            old.replaceWith(next);
+            return next;
+        }
+
+        // after typing: the timeline and the text follow, and the field being typed in stays
+        function typed() {
+            timelineNode = redraw(timelineNode, timeline());
+            textNode = redraw(textNode, textPart());
+            follows.forEach((follow) => follow());
+            ctx.changed();
+        }
+
+        function changed() {
+            render();
+            ctx.changed();
+        }
+
+        // ---- what the prompt has before the description, kept as it is ----
+        function headPart() {
+            const out = el("div", {class: "regional-boxes-h3-head"});
+            if (st.pre) {
+                out.append(el("div", {class: "regional-boxes-h3-line", title: `${st.pre}\n\nKept at the start of the prompt, as it is`},
+                    el("b", {}, H3_PICTURE_LINE.test(st.pre) ? "Picture line" : "Before the shots"), el("code", {}, st.pre), el("span", {}, "kept as it is")));
+            }
+            if (st.model.intro) {
+                out.append(el("label", {class: "regional-boxes-pan2-field"}, el("span", {}, "Before Shot 1"),
+                    area(st.model.intro, {title: "Words the description has before [Shot 1]"}, (v) => { st.model.intro = v; typed(); })));
+            }
+            return out;
+        }
+
+        function area(value, attrs, oninput, onchange) {
+            const input = el("textarea", {rows: "1", ...attrs, class: `regional-boxes-pan2-input regional-boxes-grow ${attrs.class || ""}`.trim(),
+                oninput: (ev) => oninput(ev.target.value), onchange: (ev) => { if (onchange) onchange(ev.target); }});
+            input.value = value || "";
+            return input;
+        }
+
+        // ---- the timeline ----
+        function at(ev) {
+            const r = track.getBoundingClientRect();
+            return Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)) * st.duration;
+        }
+
+        function place(seg, from, to) {
+            seg.style.left = `${from / st.duration * 100}%`;
+            seg.style.width = `${(to - from) / st.duration * 100}%`;
+            return seg;
+        }
+
+        function ruler() {
+            const r = el("div", {class: "regional-boxes-pan2-ruler"});
+            const total = st.duration / 1000;
+            const step = total > 20 ? 5 : total > 8 ? 2 : 1;
+            for (let s = 0; s <= total + 1e-9; s += step) {
+                const tick = el("span", {}, `${s}s`);
+                tick.style.left = `${s / total * 100}%`;
+                r.append(tick);
+            }
+            return r;
+        }
+
+        // the cuts run through every lane, so a part is seen in its shot
+        function lane(label, segs, add) {
+            const cuts = st.model.shots.slice(1).map((s) => {
+                const line = el("div", {class: "regional-boxes-h3-cut"});
+                line.style.left = `${s.start / st.duration * 100}%`;
+                return line;
+            });
+            const body = el("div", {class: `regional-boxes-pan2-track${add ? " subject" : ""}`, title: add ? "Click an empty place to add one there" : undefined}, ...cuts, ...segs);
+            if (add) body.addEventListener("pointerdown", (ev) => {
+                if (ev.target !== body || ev.button !== 0 || !ev.isPrimary) return;
+                ev.preventDefault();
+                held = {type: "add", make: add, t: at(ev)};
+            });
+            const name = el("div", {class: "regional-boxes-pan2-lane-label"}, label);
+            return [el("div", {class: "regional-boxes-pan2-lane"}, name, body), body, name];
+        }
+
+        function timeline() {
+            const m = st.model;
+            const spans = m.shots.map((s, k) => layoutH3(s.parts, s.start, endOf(k)));
+            const segs = (test, label, background) => m.shots.flatMap((s, k) => s.parts.map((p, j) => {
+                if (!test(p)) return null;
+                const timed = typeof p.at === "number";
+                const seg = place(el("div", {"data-part": `${k}-${j}`, class: `regional-boxes-pan2-seg ${p.kind === "speech" ? "speech" : "camera"} ${timed ? "timed" : "loose"}${k === st.selected && j === st.part ? " selected" : ""}`,
+                    title: `${h3PartText(p)}\n\n${timed ? `At ${seconds(p.at)}` : "Its place in the shot is its order in the text"}. Drag to move it`,
+                    onpointerdown: (ev) => {
+                        if (ev.button !== 0 || !ev.isPrimary) return;
+                        ev.preventDefault();
+                        ev.stopPropagation();
+                        held = {type: "part", k, j, x: ev.clientX, grip: at(ev) - spans[k][j].from, span: spans[k][j], timed, moved: false};
+                    }}, el("span", {}, label(p) || "…")), spans[k][j].from, spans[k][j].to);
+                if (background) seg.style.background = background;
+                return seg;
+            }).filter(Boolean));
+
+            const shots = m.shots.map((s, k) => place(el("div", {class: `regional-boxes-pan2-seg event${k === st.selected ? " selected" : ""}`,
+                title: `Shot ${k + 1}: ${seconds(s.start)} to ${seconds(endOf(k))}`, onpointerdown: (ev) => {
+                    if (ev.button !== 0 || !ev.isPrimary) return;
+                    select(k, -1);
+                }}, el("span", {}, `Shot ${k + 1} ${h3PartsText(s.parts).slice(0, 60)}`)), s.start, endOf(k)));
+            const edges = m.shots.slice(1).map((s, i) => {
+                const h = el("div", {class: "regional-boxes-pan2-edge", title: "Drag to move the cut", onpointerdown: (ev) => {
+                    if (ev.button !== 0 || !ev.isPrimary) return;
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    held = {type: "cut", k: i + 1, before: saveH3(st)};
+                }});
+                h.style.left = `${s.start / st.duration * 100}%`;
+                return h;
+            });
+            const [shotLane, shotTrack] = lane("Shots", [...shots, ...edges]);
+            track = shotTrack;
+            const speakers = h3Speakers(m);
+            const speech = speakers.map((who) => {
+                const [row, , name] = lane(`${who} speech`, segs((p) => h3SpeakersOf(p).includes(who), (p) => p.line, color(who)), () => newSpeech(who));
+                name.style.borderLeftColor = color(who);
+                return row;
+            });
+            const others = segs((p) => p.kind === "speech" && !h3SpeakersOf(p).length, (p) => p.line, "#9ca3af");
+            if (!speakers.length || others.length) speech.push(lane("Speech", others, () => newSpeech())[0]);
+            return el("div", {class: "regional-boxes-pan2-section"},
+                el("div", {class: "regional-boxes-pan2-heading"}, el("b", {}, "Timeline"),
+                    el("span", {}, `${seconds(st.duration)} - drag the lines between the shots to move the cuts. Dashed parts have no time of their own: the prompt only gives their order`)),
+                el("div", {class: "regional-boxes-pan2-timeline"},
+                    el("div", {class: "regional-boxes-pan2-lane"}, el("div", {class: "regional-boxes-pan2-lane-label"}), ruler()),
+                    shotLane, lane("Camera", segs((p) => p.kind === "camera", (p) => p.move), newCamera)[0],
+                    lane("Action", segs((p) => p.kind === "action", (p) => p.text), newAction)[0], ...speech));
+        }
+
+        function select(k, j) {
+            st.selected = k;
+            st.part = j;
+            render();
+        }
+
+        // ---- new parts ----
+        function newAction() {
+            return {kind: "action", text: "", at: null};
+        }
+
+        function newCamera() {
+            return {kind: "camera", move: "Push In", say: "", amp: "", speed: "", rest: "", end: ".", at: null};
+        }
+
+        function newSpeech(who) {
+            const said = st.model.shots.flatMap((s) => s.parts).filter((p) => p.kind === "speech");
+            const last = said[said.length - 1];
+            return {kind: "speech", lead: h3Lead(who || (last && h3SpeakersOf(last)[0]) || "S1"), lang: last?.lang || "English", line: "", after: "", at: null};
+        }
+
+        function nextSpeaker() {
+            return `S${Math.max(0, ...h3Known(st.model).map((s) => Number(s.slice(1)))) + 1}`;
+        }
+
+        function add(part, t) {
+            remember();
+            shotOf().parts.push(part);
+            st.part = shotOf().parts.length - 1;
+            if (t !== undefined) [st.selected, st.part] = moveH3(st.model, st.selected, st.part, t, st.duration);
+            else tidyH3(shotOf(), st.selected);
+            changed();
+            // an action is typed in right away; a spoken line too, in its words
+            const row = shotNode.querySelectorAll(".regional-boxes-h3-part")[st.part];
+            row?.querySelector(".regional-boxes-h3-first")?.focus();
+        }
+
+        // ---- drags: a cut, a part along the lanes, a row of the selected shot ----
+        window.addEventListener("pointermove", (ev) => {
+            if (!held || !ev.isPrimary || !track) return;
+            // the button was let go where no pointerup reached us: the drag is over
+            if (ev.pointerType === "mouse" && ev.buttons === 0) {
+                release();
+                return;
+            }
+            const m = st.model;
+            if (held.type === "cut") {
+                const s = m.shots[held.k];
+                const low = m.shots[held.k - 1].start + H3_MIN_SHOT, high = endOf(held.k) - H3_MIN_SHOT;
+                if (high < low) return;
+                s.start = Math.max(low, Math.min(high, snap(at(ev))));
+                for (const k of [held.k - 1, held.k]) keepInside(k);
+                timelineNode = redraw(timelineNode, timeline());
+            } else if (held.type === "part") {
+                if (!held.moved && Math.abs(ev.clientX - held.x) < 5) return;
+                held.moved = true;
+                const length = held.span.to - held.span.from;
+                held.to = Math.max(0, Math.min(st.duration - Math.min(length, st.duration), at(ev) - held.grip));
+                // both lanes of a line two speakers say together; the lanes are drawn again when a field being left changes
+                for (const seg of timelineNode.querySelectorAll(`[data-part="${held.k}-${held.j}"]`)) {
+                    seg.classList.add("moving");
+                    place(seg, held.to, held.to + length);
+                }
+            } else if (held.type === "row") {
+                const rows = [...shotNode.querySelectorAll(".regional-boxes-h3-part")];
+                const over = rows.findIndex((r) => ev.clientY < r.getBoundingClientRect().bottom);
+                moveRow(held.j, over < 0 ? rows.length - 1 : over);
+            }
+        });
+
+        function release() {
+            if (!held) return;
+            const done = held;
+            held = null;
+            if (done.type === "add") {
+                const k = st.model.shots.findIndex((s, i) => done.t < endOf(i));
+                st.selected = k < 0 ? st.model.shots.length - 1 : k;
+                add(done.make(), done.t);
+            } else if (done.type === "part" && !done.moved) {
+                select(done.k, done.j);
+            } else if (done.type === "part") {
+                // a part with a time goes to the time it was let go at, any other among the parts drawn around it
+                remember();
+                const t = done.timed ? snap(done.to) : done.to + (done.span.to - done.span.from) / 2;
+                [st.selected, st.part] = moveH3(st.model, done.k, done.j, Math.min(t, st.duration - 1), st.duration);
+                changed();
+            } else {
+                moved(done);
+            }
+        }
+
+        // a cut or a row let go: one step of undo, when it went anywhere
+        function moved(done) {
+            if (done.before && JSON.stringify(done.before.model) !== JSON.stringify(st.model)) remember(null, done.before);
+            changed();
+        }
+        window.addEventListener("pointerup", release);
+        window.addEventListener("pointercancel", () => {
+            const done = held;
+            held = null;
+            if (done) moved(done);
+        });
+
+        // a moved cut takes the times said in its shots along
+        function keepInside(k) {
+            const s = st.model.shots[k], end = endOf(k);
+            for (const p of s.parts) if (typeof p.at === "number") p.at = Math.max(s.start, Math.min(end - H3_MIN_SHOT, p.at));
+        }
+
+        function moveRow(from, to) {
+            const parts = shotOf().parts;
+            if (to === from || to < 0 || to >= parts.length) return false;
+            parts.splice(to, 0, ...parts.splice(from, 1));
+            if (held) held.j = to;
+            st.part = to;
+            tidyH3(shotOf(), st.selected);
+            shotNode = redraw(shotNode, shotEditor());
+            typed();
+            return true;
+        }
+
+        // ---- the selected shot: when it starts, how the cut is said, and its parts in their order ----
+        function shotEditor() {
+            const m = st.model, k = st.selected, shot = m.shots[k], end = endOf(k);
+            follows = [];
+            const tools = el("div", {class: "regional-boxes-pan2-tools"}, el("b", {}, `Shot ${k + 1}`));
+            if (k > 0) {
+                const time = el("input", {type: "text", class: "regional-boxes-coord regional-boxes-h3-time", title: "When the shot starts: minutes:seconds.milliseconds, or seconds",
+                    onchange: (ev) => {
+                        const v = parseH3Stamp(ev.target.value);
+                        const low = m.shots[k - 1].start + H3_MIN_SHOT, high = end - H3_MIN_SHOT;
+                        if (v !== null && high >= low) {
+                            shot.start = Math.max(low, Math.min(high, v));
+                            for (const i of [k - 1, k]) keepInside(i);
+                        }
+                        ev.target.value = h3Stamp(shot.start);
+                        length.textContent = `${seconds(end - shot.start)} long`;
+                        typed();
+                    }});
+                time.value = h3Stamp(shot.start);
+                const cut = el("select", {title: "How the text says the cut", onchange: (ev) => {
+                    shot.cut = ev.target.value;
+                    typed();
+                }}, ...H3_CUTS.map((c) => el("option", {value: c}, c)), el("option", {value: ""}, "in my own words"));
+                cut.value = shot.cut;
+                tools.append("At", time, cut);
+            } else {
+                tools.append(el("span", {}, "opens the clip, so it has no time"));
+            }
+            const length = el("span", {class: "regional-boxes-h3-faint"}, `${seconds(end - shot.start)} long`);
+            tools.append(length,
+                button("Split", "Cut this shot in two at its middle", () => { remember(); splitH3(m, k, st.duration); select(k + 1, -1); ctx.changed(); }, end - shot.start < 2 * H3_MIN_SHOT),
+                button("Merge with next", "Join this shot with the next one", () => { remember(); mergeH3(m, k); select(k, -1); ctx.changed(); }, k === m.shots.length - 1),
+                button("Delete", "Delete this shot and what it says; the one before (or after) takes its time. ↶ Undo brings it back", () => { remember(); deleteH3(m, k); select(Math.max(0, k - 1), -1); ctx.changed(); }, m.shots.length === 1));
+            return el("div", {class: "regional-boxes-pan2-section regional-boxes-pan2-event"}, tools,
+                el("div", {}, ...shot.parts.map((p, j) => partRow(shot, p, j))),
+                el("div", {class: "regional-boxes-pan2-tools"},
+                    button("+ Action", "What we see happen: people, things, light, in a sentence or two", () => add(newAction())),
+                    button("+ Camera", "A camera move", () => add(newCamera())),
+                    button("+ Speech", "A spoken or sung line", () => add(newSpeech()))),
+                el("datalist", {id: languages}, ...H3_LANGUAGES.map((l) => el("option", {value: l}))));
+        }
+
+        function partRow(shot, p, j) {
+            const menu = (options, value, title, onchange) => {
+                const node = el("select", {title, onchange: (ev) => onchange(ev.target.value)}, ...options.map(([v, label]) => el("option", {value: v}, label)));
+                node.value = value;
+                return node;
+            };
+            const update = () => {
+                shotNode = redraw(shotNode, shotEditor());
+                typed();
+            };
+            // an amplitude or a speed picked here is said in the guide's words
+            const how = (choice) => {
+                Object.assign(p, choice);
+                delete p.how;
+            };
+            // a field shows its part again when a change elsewhere reached the part
+            const follow = (input, value) => follows.push(() => {
+                if (input !== document.activeElement && input.value !== value()) input.value = value();
+            });
+            const body = el("div", {class: "regional-boxes-h3-body"});
+            if (p.kind === "camera") {
+                body.append(menu(Object.keys(H3_MOVES).map((m) => [m, m]), p.move, "The camera move", (v) => {
+                    Object.assign(p, {move: v, say: ""});
+                    if (v === "Static Shot") how({amp: "", speed: ""});
+                    update();
+                }));
+                if (p.move !== "Static Shot" || p.amp || p.speed || p.how) {
+                    body.append(menu([["", "medium amplitude"], ["small", "small amplitude"], ["large", "large amplitude"]], p.amp, "How far it goes; medium is not written", (v) => { how({amp: v}); typed(); }),
+                        menu([["", "normal speed"], ["slow", "slow speed"], ["fast", "fast speed"]], p.speed, "How fast it goes; normal is not written", (v) => { how({speed: v}); typed(); }));
+                }
+                body.append(area(p.rest, {class: "regional-boxes-pan2-grow regional-boxes-h3-first", placeholder: p.move === "Static Shot" ? "as the runner leaves" : "toward the letter",
+                    title: "Where it goes or what happens meanwhile: the end of the sentence"}, (v) => { p.rest = v.trim(); typed(); },
+                (input) => {
+                    if (p.end) p.rest = input.value = trimmed(p.rest).replace(/\.+$/, "");
+                    typed();
+                }));
+            } else if (p.kind === "speech") {
+                // everyone with an ID so far, in an action too ("a tall woman (S1)"), and no ID at all: always what the words say
+                const choices = () => {
+                    const known = h3Known(st.model), own = h3SpeakersOf(p).join(","), fresh = nextSpeaker();
+                    const out = [...known.map((s) => [s, s]), ...(known.length > 1 ? [[known.join(","), "together"]] : []), [fresh, `new: ${fresh}`], ["", "no ID"]];
+                    if (!out.some(([v]) => v === own)) out.unshift([own, own]);
+                    return [out, own];
+                };
+                const who = menu([], "", "Who speaks: each one keeps their ID through the clip", (v) => { speakerH3(p, v); update(); });
+                const showWho = () => {
+                    const [out, own] = choices(), key = JSON.stringify(out);
+                    if (who.dataset.choices !== key) {
+                        who.dataset.choices = key;
+                        who.replaceChildren(...out.map(([v, label]) => el("option", {value: v}, label)));
+                    }
+                    who.value = own;
+                };
+                showWho();
+                follows.push(showWho);
+                const lead = area(p.lead, {class: "regional-boxes-pan2-grow", placeholder: "The young woman with a quiet, breathy voice (S1) says:",
+                    title: "Who speaks and how, with their ID. The first time, say their age, look and voice"}, (v) => { p.lead = v; typed(); },
+                (input) => { p.lead = input.value = h3Case(trimmed(p.lead), !startsInside(shot, j)); typed(); });
+                follow(lead, () => p.lead);
+                const lang = el("input", {type: "text", class: "regional-boxes-pan2-input regional-boxes-h3-language", list: languages, placeholder: "language", title: "The language of the line",
+                    oninput: (ev) => { p.lang = ev.target.value.replace(/[[\]]/g, "").trim(); typed(); }});
+                lang.value = p.lang;
+                body.append(who, lead, lang, area(p.line, {class: "regional-boxes-pan2-grow regional-boxes-h3-first", placeholder: "The exact words, in their language", title: "The words spoken or sung, exactly"},
+                    (v) => { p.line = v; typed(); }));
+                if (trimmed(p.after) || /voice-?over|off-screen/i.test(p.lead)) {
+                    body.append(area(trimmed(p.after), {class: "regional-boxes-pan2-grow", placeholder: "while her lips remain completely closed.", title: "What the sentence says after the line"},
+                        (v) => { p.after = v.trim() ? `${/^[,.;:!?]/.test(v.trim()) ? "" : " "}${v.trim()}` : ""; typed(); }));
+                }
+            } else {
+                // whether the next part goes on with this one's sentence ("she steps back;"), which an edit can change
+                let goesOn = h3GoesOn(p);
+                const text = area(p.text, {class: "regional-boxes-pan2-grow regional-boxes-h3-first", placeholder: st.selected === 0 && j === 0
+                    ? "Live-action, cinematic, a medium shot frames..." : startsInside(shot, j) && !h3GoesOn(shot.parts[j - 1]) ? "a close-up of the woman with black hair." : "She lifts her gaze toward the window.",
+                title: st.selected === 0 && j === 0 ? "The style and the opening picture, then what happens" : "What we see happen"}, (v) => { p.text = v; typed(); },
+                (input) => {
+                    // a sentence of its own: the next part starts another
+                    const words = trimmed(p.text);
+                    p.text = input.value = h3Case(words && !/[.!?…:;,"”’)\]>—-]$/.test(words) ? `${words}.` : words, !startsInside(shot, j));
+                    if (h3GoesOn(p) !== goesOn) {
+                        goesOn = !goesOn;
+                        if (shot.parts[j + 1]) h3Begin(shot.parts[j + 1], !startsInside(shot, j + 1));
+                    }
+                    typed();
+                });
+                follow(text, () => p.text);
+                body.append(text);
+            }
+            const kind = el("span", {class: "regional-boxes-h3-kind"}, H3_KINDS[p.kind]);
+            const showColor = () => { kind.style.color = h3SpeakersOf(p).length ? color(h3SpeakersOf(p)[0]) : ""; };
+            showColor();
+            follows.push(showColor);
+            const grip = el("button", {class: "regional-boxes-h3-grip", title: "Drag to change the order (or the ↑ and ↓ keys)", "aria-label": "Change the order",
+                onclick: (ev) => ev.preventDefault(),
+                onpointerdown: (ev) => {
+                    if (ev.button !== 0 || !ev.isPrimary) return;
+                    ev.preventDefault();
+                    held = {type: "row", j, before: saveH3(st)};
+                },
+                onkeydown: (ev) => {
+                    const to = ev.key === "ArrowUp" ? j - 1 : ev.key === "ArrowDown" ? j + 1 : -1;
+                    if (to < 0) return;
+                    ev.preventDefault();
+                    if (to < shot.parts.length) remember();
+                    if (moveRow(j, to)) shotNode.querySelectorAll(".regional-boxes-h3-grip")[to]?.focus();
+                }}, "⠿");
+            return el("div", {class: `regional-boxes-h3-part${j === st.part ? " selected" : ""}`, onfocusin: () => {
+                if (st.part === j) return;
+                st.part = j;
+                shotNode.querySelectorAll(".regional-boxes-h3-part").forEach((r, n) => r.classList.toggle("selected", n === j));
+                if (!held) timelineNode = redraw(timelineNode, timeline());
+            }}, grip, kind, body, timeOf(shot, p, j, update),
+            button("✕", "Delete it (↶ Undo brings it back)", () => { remember(); shot.parts.splice(j, 1); st.part = -1; tidyH3(shot, st.selected); changed(); }));
+        }
+
+        // whether part j goes on with a sentence (h3Inside); a shot whose cut is said in one's own words begins one
+        function startsInside(shot, j) {
+            return h3Inside(shot, j, shot.cut ? st.selected : 0);
+        }
+
+        // "say the time": "At 7 seconds ..." before the part. The first part of a shot starts with it
+        function timeOf(shot, p, j, update) {
+            if (j === 0 && typeof p.at !== "number") return el("span", {class: "regional-boxes-h3-when empty"});
+            const timed = typeof p.at === "number";
+            const box = el("input", {type: "checkbox", checked: timed, onchange: (ev) => {
+                p.at = ev.target.checked ? Math.max(shot.start, Math.min(endOf(st.selected) - H3_MIN_SHOT, snap(layoutH3(shot.parts, shot.start, endOf(st.selected))[j].from))) : null;
+                if (p.at !== null) p.comma = p.comma || "";
+                tidyH3(shot, st.selected);
+                update();
+            }});
+            const out = el("span", {class: "regional-boxes-h3-when"}, el("label", {title: "Write \"At ... seconds\" before it. MiniMax's guide only gives times to cuts"}, box, timed ? " at" : " say the time"));
+            if (timed) {
+                const field = el("input", {type: "text", inputmode: "decimal", class: "regional-boxes-coord", title: "Seconds from the start of the clip", onchange: (ev) => {
+                    const v = parseH3Stamp(ev.target.value);
+                    if (v !== null) p.at = Math.max(shot.start, Math.min(endOf(st.selected) - H3_MIN_SHOT, v));
+                    ev.target.value = h3Seconds(p.at);
+                    typed();
+                }});
+                field.value = h3Seconds(p.at);
+                out.append(field, "s");
+            }
+            return out;
+        }
+
+        // ---- the whole clip: its two sounds and the Additional prompt ----
+        function clipPart() {
+            const extra = el("input", {type: "text", class: "regional-boxes-pan2-input regional-boxes-ac", placeholder: "<lora:...> tags, after the fields",
+                title: "Written after the fields: LoRA tags. Any words here reach the model too", oninput: (ev) => setExtra(ev.target.value)});
+            extra.value = st.extra;
+            function setExtra(v) {
+                extra.value = st.extra = v;
+                st.extraEdited = true;
+                textNode = redraw(textNode, textPart());
+            }
+            const sound = (label, key, attrs) => el("label", {class: "regional-boxes-pan2-field"}, el("span", {}, label),
+                area(st.model[key], {rows: "2", ...attrs}, (v) => { st.model[key] = v; typed(); }));
+            return el("div", {class: "regional-boxes-h3-clip"},
+                sound("Soundscape, whole clip", "sound", {placeholder: "Rain taps against the windows, wet footsteps, the scrape of a chair", title: "overall_soundscape: ambience and physical sounds, in 1 to 4 sentences. N/A asks for silence"}),
+                sound("Music the characters do not hear", "music", {placeholder: "Empty: written as N/A", title: "non_diegetic_music: instruments, tempo and dynamics, in 1 to 3 sentences"}),
+                el("label", {class: "regional-boxes-pan2-field wide"}, el("span", {}, "Additional prompt"),
+                    el("span", {class: "regional-boxes-with-lora"}, suggesting(extra), loraButton(ctx.lora, extra, (v) => { remember(); setExtra(v); }, "Add a LoRA from Forge's Lora tab, with its weight and trigger words"))));
+        }
+
+        // the words an unchanged Additional prompt leaves to the prompt, as the PAN 2 editor does
+        const extraOptions = (ta) => ({extra: st.extraEdited || !h3Parts(ta.value).fields ? st.extra : undefined, seenExtra: st.seenExtra});
+
+        // ---- what Write to prompt would write, with the selected shot marked; folded until it is opened ----
+        function textPart() {
+            const ta = ctx.prompt();
+            const out = el("details", {class: "regional-boxes-h3-text", open: st.textOpen}, el("summary", {}, "Text for the prompt"));
+            const fill = () => {
+                const text = writeH3(ta ? ta.value : "", st.model, ta ? extraOptions(ta) : {});
+                const own = h3ShotText(shotOf(), st.selected), from = text.indexOf(own);
+                out.append(el("pre", {}, text.slice(0, from), el("mark", {}, own), text.slice(from + own.length)));
+            };
+            if (st.textOpen) fill();
+            out.addEventListener("toggle", () => {
+                if (out.open === st.textOpen) return;
+                st.textOpen = out.open;
+                out.querySelector("pre")?.remove();
+                if (out.open) fill();
+            });
+            return out;
+        }
+
+        // ---- the prompt ----
+
+        // whether the fields in the prompt are the ones the panel wrote or read
+        function mine(ta) {
+            const model = st.written && h3Parts(ta.value).fields ? readH3(ta.value) : null;
+            return !!model && buildH3(model) === st.written;
+        }
+
+        // the clip's length changed (Frames): the cuts keep their share of it, in the prompt too when the panel wrote it
+        function fit() {
+            const duration = clipLength();
+            if (duration === st.duration) return;
+            const before = st.duration, ta = ctx.prompt();
+            const follow = ta && mine(ta) && buildH3(st.model) === st.written;
+            st.model = fitH3(st.model, before, duration);
+            st.duration = duration;
+            if (follow) {
+                const next = buildH3(st.model);
+                if (next !== st.written) {
+                    st.written = next;
+                    setValue(ta, writeH3(ta.value, st.model));
+                    st.seen = h3Scene(ta.value);
+                    st.note = `The cuts were fitted to the new length: ${seconds(before)} → ${seconds(duration)}.`;
+                }
+            }
+            render();
+        }
+
+        function write() {
+            const ta = ctx.prompt();
+            if (!ta || h3Parts(ta.value).reference) return;
+            fit();
+            // words the panel never read are not thrown away at the first click
+            const scene = h3Scene(ta.value);
+            if (scene && scene !== st.seen && scene !== st.asked) {
+                st.asked = scene;
+                st.alert = "⚠ The prompt has text the panel has not read, and nothing was written. Read from prompt brings it here (in place of what the panel has); "
+                    + "Write to prompt again replaces it.";
+                return;
+            }
+            const next = writeH3(ta.value, st.model, extraOptions(ta));
+            setValue(ta, next);
+            st.written = buildH3(st.model);
+            st.seen = h3Scene(next);
+            st.extra = st.seenExtra = h3Extra(next);
+            Object.assign(st, {extraEdited: false, note: "", alert: "", asked: null});
+            render();
+        }
+
+        function read() {
+            const ta = ctx.prompt();
+            if (!ta) return;
+            Object.assign(st, {note: "", alert: "", asked: null});
+            const duration = clipLength();
+            const model = readH3(ta.value, duration);
+            if (model) {
+                remember();
+                const length = h3Length(model, duration);
+                st.written = h3Parts(ta.value).fields ? buildH3(model) : null;
+                st.seen = h3Scene(ta.value);
+                if (model.untimed) st.note = `${model.untimed === 1 ? "1 shot had" : `${model.untimed} shots had`} no time of ${model.untimed === 1 ? "its" : "their"} own in the prompt and got one here.`;
+                if (length !== duration) st.note = `The prompt has cuts past the clip's ${seconds(duration)}: all of them were fitted to it. Write to prompt to update it.`;
+                st.model = fitH3(model, length, duration);
+                st.duration = duration;
+                Object.assign(st, {selected: 0, part: -1, extraEdited: false});
+                st.extra = st.seenExtra = h3Extra(ta.value);
+            }
+            render();
+        }
+
+        function clear() {
+            if (buildH3(st.model) !== buildH3(newH3())) remember();
+            Object.assign(st, {model: newH3(), duration: clipLength(), selected: 0, part: -1, alert: "", asked: null, note: ""});
+            render();
+        }
+
+        // the prompt's line about the pictures and its layout, shown as they are now
+        function follow() {
+            const ta = ctx.prompt();
+            const parts = h3Parts(ta ? ta.value : "");
+            if (parts.reference === st.reference && parts.pre === st.pre) return;
+            const turned = parts.reference !== st.reference;
+            Object.assign(st, {reference: parts.reference, pre: parts.pre});
+            if (turned) render();
+            else if (!st.reference) head = redraw(head, headPart());
+        }
+
+        function warnings() {
+            follow();
+            const ta = ctx.prompt();
+            if (!ta || st.reference) return [];
+            const lines = [];
+            const scene = h3Scene(ta.value), own = scene === st.seen;
+            const empty = buildH3(st.model) === buildH3(newH3());
+            if (!ctx.duration()) lines.push(`⚠ Frames is set for a still picture. Set it for the video: the timeline stays at ${seconds(st.duration)} until then.`);
+            if (st.alert) lines.push(st.alert);
+            else if (scene && st.seen !== null && !own) lines.push("⚠ The shots in the prompt were changed by hand since the panel wrote or read them: Read from prompt to edit them here.");
+            else if (scene && own && st.written !== buildH3(st.model)) lines.push("The panel has changes the prompt does not have: Write to prompt.");
+            if (st.note && scene) lines.push(`✓ ${st.note}`);
+            if (empty) {
+                if (scene && !st.alert && st.seen === null) lines.push("The prompt has text already: Read from prompt turns it into shots.");
+                return lines;
+            }
+            const problems = checkH3(st.model, st.duration, st.pre);
+            if (problems.length) lines.push(`Before you generate: ${problems.join(" ")}`);
+            return lines;
+        }
+
+        // the prompt was typed into
+        function forgetNote() {
+            const ta = ctx.prompt();
+            st.note = "";
+            if (st.asked !== null && ta && h3Scene(ta.value) !== st.asked) Object.assign(st, {alert: "", asked: null});
+            if (st.textOpen && !st.reference) textNode = redraw(textNode, textPart());
+        }
+
+        render();
+        return {node, render, fit, write, read, clear, warnings, forgetNote, blocked: () => st.reference, undo: () => step(true), redo: () => step(false), history};
+    }
+
     function initPanel(host) {
         const tab = host.dataset.tab;
         const app = gradioApp();
@@ -2465,8 +3718,9 @@
         const undoButton = el("button", {class: "lg secondary gradio-button", title: "Undo the last change to the boxes or the fields (Ctrl+Z)",
             onclick: () => undo()}, "↶ Undo");
         const redoButton = el("button", {class: "lg secondary gradio-button", title: "Redo it (Ctrl+Y)", onclick: () => redo()}, "↷ Redo");
-        const clearButton = el("button", {class: "lg secondary gradio-button", title: "Empty the panel: every box, and Scene, Background, Style, Lighting, the Additional prompt, Meta and Canvas "
-            + "(the prompt stays as it is; ↶ Undo brings them back)", onclick: () => clear()}, "Clear");
+        const clearTitle = "Empty the panel: every box, and Scene, Background, Style, Lighting, the Additional prompt, Meta and Canvas "
+            + "(the prompt stays as it is; ↶ Undo brings them back)";
+        const clearButton = el("button", {class: "lg secondary gradio-button", title: clearTitle, onclick: () => clear()}, "Clear");
         const buttons = el("div", {class: "regional-boxes-buttons"}, writeButton, readButton, clearButton, undoButton, redoButton);
         host.append(top, sceneRow, hint, warning, frame, list, buttons);
 
@@ -2486,7 +3740,10 @@
 
         const prompt = () => app.querySelector(`#${tab}_prompt textarea`);
         const dataBox = () => app.querySelector(`#regional_boxes_${tab}_data textarea`);
-        const format = () => resolveFormat(state.format, currentPresetArch(), app.querySelector("#setting_sd_model_checkpoint input")?.value);
+        // reForge makes videos in a tab of its own (scripts/regional_boxes.py says so): in the others H3 makes a still picture
+        const videoElsewhere = () => state.format === FORMATS.auto && host.dataset.video === "tab" && tab !== "video" && loadedFormat() === FORMATS.h3;
+        const loadedFormat = () => resolveFormat(state.format, currentPresetArch(), app.querySelector("#setting_sd_model_checkpoint input")?.value);
+        const format = () => (videoElsewhere() ? FORMATS.none : loadedFormat());
         // reForge: Qwen-Image 2.1 edits the first picture of its "Reference images" field, in txt2img and img2img alike;
         // the field is there only for a model that takes reference pictures (Forge Neo has none)
         const referenceField = () => app.querySelector(`#${tab}_family_reference_1`);
@@ -2503,7 +3760,19 @@
             changed: () => checkSize(),
             lora: picker,
         });
-        host.insertBefore(pan2.node, frame);
+        // MiniMax H3: the same for its shots. Frames is the batch size slider on Forge Neo and a field of its own in
+        // reForge's Video tab
+        const framesId = tab === "video" ? "video_family_frames" : `${tab}_batch_size`;
+        const h3 = createH3Editor({
+            prompt,
+            duration: () => h3Duration(numberOf(app, framesId, H3_FRAMES)),
+            changed: () => checkSize(),
+            remembered: () => showHistory(),
+            lora: picker,
+        });
+        for (const editor of [pan2, h3]) host.insertBefore(editor.node, frame);
+        // the timeline of the format in use, or undefined: the other formats place boxes on the frame
+        const timeline = (fmt = format()) => ({[FORMATS.pan2]: pan2, [FORMATS.h3]: h3})[fmt];
 
         // ---- the workspace: the Regional Boxes tab (Settings > Regional Boxes) and full screen. A toolbar over the frame
         // and, beside it, the scene, the boxes one line each, and the selected box with room to describe it. The same
@@ -2555,7 +3824,7 @@
                 barActions.replaceChildren(clearButton, readButton, writeButton, fullButton);
                 sceneSection.body.replaceChildren(sceneRow, mossOptions);
                 boxesSection.body.replaceChildren(list);
-                canvasCol.replaceChildren(warning, pan2.node, frame, hint);
+                canvasCol.replaceChildren(warning, pan2.node, h3.node, frame, hint);
                 top.remove();
                 buttons.remove();
                 host.prepend(bar, grid);
@@ -2563,7 +3832,7 @@
                 host.classList.remove("workspace");
                 top.replaceChildren(fullButton, formatText, formatSelect, resolved, ...shown, hideLabel, labelsLabel, guideLabel, snapLabel, pictureLabel, swapButton, mossOptions);
                 buttons.replaceChildren(writeButton, readButton, clearButton, undoButton, redoButton);
-                host.prepend(top, sceneRow, hint, warning, pan2.node, frame, list, buttons);
+                host.prepend(top, sceneRow, hint, warning, pan2.node, h3.node, frame, list, buttons);
                 bar.remove();
                 grid.remove();
             }
@@ -2705,7 +3974,9 @@
             }
             if (format() === FORMATS.marks) lines.push(marksWarning());
             // PAN 2 and Dynamic Prompts: the PAN 2 extension uses the description as written, so nothing to warn about
-            if (format() === FORMATS.pan2) lines.push(...pan2.warnings());
+            // H3's text has no { } to lose
+            if (timeline()) lines.push(...timeline().warnings());
+            if (format() === FORMATS.h3) writeButton.disabled = h3.blocked();
             lines.push(mossWarning());
             lines.push(mingWarning());
             lines.push(skippedWarning(state.elements, state.skipped, format()));
@@ -2816,13 +4087,13 @@
         // the Picture slider: only when there is a picture behind the boxes
         function showOpacity() {
             frame.style.setProperty("--regional-boxes-picture", String(Number(pictureRange.value) / 100));
-            pictureLabel.style.display = format() !== FORMATS.pan2 && frame.classList.contains("has-picture") ? "" : "none";
+            pictureLabel.style.display = !timeline() && frame.classList.contains("has-picture") ? "" : "none";
         }
 
-        // Labels: None hides every tag but the selected box's (CSS); PAN 2 has no boxes to label
+        // Labels: None hides every tag but the selected box's (CSS); a timeline has no boxes to label
         function showLabels() {
             frame.classList.toggle("labels-none", state.labels === "none");
-            labelsLabel.style.display = format() !== FORMATS.pan2 ? "" : "none";
+            labelsLabel.style.display = !timeline() ? "" : "none";
         }
 
         // Forge's own switchWidthHeight when it is there, else the same by hand: both fields, then an input event each
@@ -2853,31 +4124,46 @@
             resolved.textContent = state.format !== FORMATS.auto ? ""
                 : fmt === FORMATS.coords ? "→ FLUX 3: coordinates" : fmt === FORMATS.marks ? "→ Qwen-Image 2.1: marks"
                     : fmt === FORMATS.moss ? "→ MOSS-Image: layout JSON" : fmt === FORMATS.ming ? "→ Ming-Image: layers JSON"
-                        : fmt === FORMATS.ideogram ? "→ Ideogram: JSON caption" : fmt === FORMATS.pan2 ? "→ PAN 2: timeline" : "→ this model reads no boxes";
-            const timeline = fmt === FORMATS.pan2;
+                        : fmt === FORMATS.ideogram ? "→ Ideogram: JSON caption" : fmt === FORMATS.pan2 ? "→ PAN 2: timeline"
+                            : fmt === FORMATS.h3 ? "→ MiniMax H3: timeline" : videoElsewhere() ? "→ MiniMax H3: in the Video tab" : "→ this model reads no boxes";
+            const timed = !!timeline(fmt);
             const draws = drawsMarks();
             drawLabel.style.display = draws ? "" : "none";
             mossOptions.style.display = fmt === FORMATS.moss ? "" : "none";
             sceneRow.style.display = fmt === FORMATS.moss || fmt === FORMATS.ming || fmt === FORMATS.ideogram ? "" : "none";
             // the workspace: no Scene part where the format has none, and the timeline as wide as the panel
             sceneSection.node.style.display = sceneRow.style.display;
-            host.classList.toggle("timeline", timeline);
+            host.classList.toggle("timeline", timed);
             sceneLabel.style.display = fmt === FORMATS.moss || fmt === FORMATS.ideogram ? "" : "none";
             backgroundLabel.style.display = fmt === FORMATS.ideogram ? "" : "none";
             for (const node of [styleLabel, lightingLabel]) node.style.display = fmt === FORMATS.ming ? "" : "none";
-            // PAN 2 places nothing in the picture: its timeline takes the place of the frame and the boxes
-            for (const node of [frame, list]) node.style.display = timeline ? "none" : "";
-            for (const node of [hideLabel, guideLabel, undoButton, redoButton]) node.style.display = timeline ? "none" : "";
+            // PAN 2 and MiniMax H3 place nothing in the picture: their timeline takes the place of the frame and the boxes
+            for (const node of [frame, list]) node.style.display = timed ? "none" : "";
+            for (const node of [hideLabel, guideLabel]) node.style.display = timed ? "none" : "";
+            for (const node of [undoButton, redoButton]) node.style.display = timed && fmt !== FORMATS.h3 ? "none" : "";
+            undoButton.title = `Undo the last change to the ${fmt === FORMATS.h3 ? "shots" : "boxes"} or the fields (Ctrl+Z)`;
+            clearButton.title = fmt === FORMATS.h3 ? "Empty the timeline: every shot and the two sounds (the prompt stays as it is; ↶ Undo brings them back)" : clearTitle;
+            // MiniMax H3's looks (style.css) are for its timeline only
+            host.classList.toggle("regional-boxes-h3-shown", fmt === FORMATS.h3);
             // the last picture is txt2img's, and not where the marks' picture is shown instead
-            lastLabel.style.display = timeline || draws || tab === "img2img" ? "none" : "";
-            pan2.node.style.display = timeline ? "" : "none";
+            lastLabel.style.display = timed || draws || tab === "img2img" ? "none" : "";
+            for (const editor of [pan2, h3]) editor.node.style.display = timeline(fmt) === editor ? "" : "none";
+            snapLabel.style.display = fmt === FORMATS.h3 ? "none" : "";
+            // under the shots, a warning that comes or goes does not move the timeline away from the pointer
+            if (fmt === FORMATS.h3) {
+                if (h3.node.nextSibling !== warning) h3.node.after(warning);
+            } else if (pan2.node.previousSibling !== warning) pan2.node.before(warning);
             showOpacity();
-            readButton.style.display = fmt === FORMATS.coords || fmt === FORMATS.moss || fmt === FORMATS.ming || fmt === FORMATS.ideogram || timeline ? "" : "none";
-            writeButton.disabled = fmt === FORMATS.none;
+            readButton.style.display = fmt === FORMATS.coords || fmt === FORMATS.moss || fmt === FORMATS.ming || fmt === FORMATS.ideogram || timed ? "" : "none";
+            writeButton.disabled = fmt === FORMATS.none || (fmt === FORMATS.h3 && h3.blocked());
             const armed = state.armed && state.elements[state.armed.i];
             if (fmt === FORMATS.none) {
-                hint.textContent = "Regional Boxes works with FLUX 3 Image Klein, Qwen-Image 2.1, MOSS-Image, Ming-Image, Ideogram and PAN 2: load one of them, or pick its format above.";
-            } else if (timeline) {
+                hint.textContent = videoElsewhere() ? "MiniMax H3 makes videos in the Video tab: its timeline of shots is in the Regional Boxes there."
+                    : "Regional Boxes works with FLUX 3 Image Klein, Qwen-Image 2.1, MOSS-Image, Ming-Image, Ideogram, PAN 2 and MiniMax H3: load one of them, or pick its format above.";
+            } else if (fmt === FORMATS.h3) {
+                hint.textContent = "Build the clip shot by shot: split the timeline, drag the cuts, and say in each shot what we see, how the camera moves and who speaks. "
+                    + "Write to prompt turns it into the text MiniMax H3 was trained on, for the clip's length (Frames); Read from prompt brings any prompt here.";
+            } else if (timed) {
                 hint.textContent = "Describe the look and the first frame, add who or what moves under Subjects, then build the clip on the timeline: "
                     + "split it into events and drag the lines between them, pick the camera moves, and drag on a subject's lane to add what it does. "
                     + "Write to prompt turns it all into PAN 2's description for the clip's length (Frames).";
@@ -3305,7 +4591,8 @@
         function render() {
             shown = format();
             shownOnReference = editsReference();
-            if (shown === FORMATS.pan2) pan2.fit();
+            shownElsewhere = videoElsewhere();
+            timeline(shown)?.fit();
             showLabels();
             renderBoxes();
             renderList();
@@ -3362,17 +4649,29 @@
             return fmt === FORMATS.ideogram && parseIdeogram(text) ? ideogramExtra(text) : null;
         }
 
+        // MiniMax H3's timeline keeps its own steps; PAN 2's has none
         function undo() {
+            if (timeline()) {
+                timeline().undo?.();
+                showHistory();
+                return;
+            }
             restore(history.undo(snapshot()));
         }
 
         function redo() {
+            if (timeline()) {
+                timeline().redo?.();
+                showHistory();
+                return;
+            }
             restore(history.redo(snapshot()));
         }
 
         function showHistory() {
-            undoButton.disabled = !history.canUndo;
-            redoButton.disabled = !history.canRedo;
+            const steps = timeline()?.history || history;
+            undoButton.disabled = !steps.canUndo;
+            redoButton.disabled = !steps.canRedo;
         }
 
         // typing in a row, in Meta and Canvas or in the fields over the boxes: one step of undo for each field, taken
@@ -3437,14 +4736,21 @@
             if (!engaged || !host.offsetParent) return;
             const target = ev.target;
             if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
-            // full screen: Esc lets the selected box go first, then closes; with PAN 2 too
+            // full screen: Esc lets the selected box go first, then closes; with a timeline too
             if (ev.key === "Escape" && full && state.selected < 0 && !held && !start && !state.armed) {
                 ev.preventDefault();
                 closeFull();
                 return;
             }
-            if (format() === FORMATS.pan2) return;
             const ctrl = ev.ctrlKey || ev.metaKey, key = ev.key.toLowerCase();
+            if (timeline()) {
+                // in a field, Ctrl+Z stays the browser's own (above)
+                const back = ctrl && key === "z" && !ev.shiftKey, again = ctrl && (key === "y" || (key === "z" && ev.shiftKey));
+                if (!timeline().undo || !(back || again)) return;
+                ev.preventDefault();
+                (back ? undo : redo)();
+                return;
+            }
             const selected = state.selected >= 0 && state.selected < state.elements.length;
             if (ctrl && key === "z" && !ev.shiftKey) undo();
             else if (ctrl && (key === "y" || (key === "z" && ev.shiftKey))) redo();
@@ -3509,8 +4815,8 @@
         }
 
         function clear() {
-            if (format() === FORMATS.pan2) {
-                pan2.clear();
+            if (timeline()) {
+                timeline().clear();
                 checkSize();
                 return;
             }
@@ -3542,8 +4848,8 @@
         function write() {
             const ta = prompt();
             if (!ta) return;
-            if (format() === FORMATS.pan2) {
-                pan2.write();
+            if (timeline()) {
+                timeline().write();
                 checkSize();
                 return;
             }
@@ -3654,8 +4960,8 @@
         function read() {
             const ta = prompt();
             if (!ta) return;
-            if (format() === FORMATS.pan2) {
-                pan2.read();
+            if (timeline()) {
+                timeline().read();
                 checkSize();
                 return;
             }
@@ -3780,7 +5086,7 @@
         }
 
         frame.addEventListener("wheel", (ev) => {
-            if (format() === FORMATS.pan2) return;
+            if (timeline()) return;
             // a trackpad's pinch comes as Ctrl + wheel; in full screen the wheel alone zooms too
             if (ev.ctrlKey || ev.metaKey || full) {
                 ev.preventDefault();
@@ -4030,17 +5336,23 @@
             const node = app.querySelector(`#${id}`);
             if (node) node.addEventListener("input", fitFrame);
         }
-        // PAN 2: Frames is the clip's length, and the timeline follows it
-        app.querySelector(`#${tab}_batch_size`)?.addEventListener("input", () => {
-            if (format() !== FORMATS.pan2) return;
-            pan2.fit();
+        // PAN 2 and MiniMax H3: Frames is the clip's length, and the timeline follows it. Listened for from above the
+        // field: reForge builds it when a video model is picked, after the panel
+        let framesSeen = null;
+        function followFrames() {
+            if (!timeline()) return;
+            framesSeen = numberOf(app, framesId, 0);
+            timeline().fit();
             checkSize();
+        }
+        app.addEventListener("input", (ev) => {
+            if (ev.target.closest?.(`#${framesId}`)) followFrames();
         });
         prompt()?.addEventListener("input", () => {
             state.alert = "";
             noticeScene();
             if (format() === FORMATS.moss || format() === FORMATS.ming || format() === FORMATS.ideogram) syncFields(false);
-            if (format() === FORMATS.pan2) pan2.forgetNote();
+            timeline()?.forgetNote();
             checkSize();
         });
         dynamicPrompts()?.addEventListener("change", checkSize);
@@ -4066,10 +5378,10 @@
         // in Auto the format follows the loaded model: the list is rebuilt only when the effective format changes, since
         // rebuilding it on every click would drop the focus of the field being clicked
         let shown = null;
-        let shownOnReference = null;
+        let shownOnReference = null, shownElsewhere = false;
         function refreshFormat() {
             // reForge's Reference images field comes and goes with the model: the toolbar and the hint follow it
-            if (format() !== shown || editsReference() !== shownOnReference) render();
+            if (format() !== shown || editsReference() !== shownOnReference || videoElsewhere() !== shownElsewhere) render();
         }
         for (const id of ["forge_ui_preset", "setting_sd_model_checkpoint"]) {
             const node = app.querySelector(`#${id}`);
@@ -4081,7 +5393,7 @@
         setInterval(() => {
             if (!host.offsetParent) return;
             refreshFormat();
-            if (format() === FORMATS.pan2) pan2.fit();
+            if (numberOf(app, framesId, 0) !== framesSeen) followFrames();
             // a picture put in or taken out of reForge's Reference 1, or the field gone with the model
             if (format() === FORMATS.marks) showBackground();
             if (tab === "img2img") watchPreview();
@@ -4098,6 +5410,8 @@
             };
             mount();
             if (typeof onUiTabChange === "function") onUiTabChange(mount);
+            // Gradio 6 builds the tab's pane only when it is first opened
+            if (typeof onAfterUiUpdate === "function") onAfterUiUpdate(mount);
             app.querySelector(`#${tab}_extra_tabs`)?.addEventListener("click", refit);
         } else {
             host.closest(".gradio-accordion, .block")?.addEventListener("click", refit);

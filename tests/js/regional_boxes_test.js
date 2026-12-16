@@ -11,6 +11,16 @@ const PAN2_DOG = '{"video_style":"realistic handheld documentary footage, natura
 const PAN2_POTTER = '{"video_style":"realistic handheld footage, one continuous shot","lighting":"soft overcast daylight","perspective_view":"eye-level medium shot","subjects_lifecycle":[{"subject_id":"<|Subject1|>","display_name":"potter","subject_attribute":"a woman in a clay-stained apron"}],"init_frame_visual_description":"A potter sits at a spinning wheel with a wet lump of clay, shelves of bowls behind her.","events":[{"event_index":0,"time_range_sec":"0 to 5","event_description":"She presses her thumbs into the clay and draws it up into a tall cylinder.","camera_motion":[{"time_range_sec":"0 to 5","camera_motion":["static"]}],"contained_actions":[{"time_range_sec":"0 to 5","action":"<|Subject1|> shapes the clay into a cylinder"}]}],"quality":{"video_quality":"sharp natural detail","text_logos_overlays":null,"artifacts":null}}';
 const PAN2_TWO_EVENTS = '{"video_style":"one continuous shot","lighting":"noon sun","perspective_view":"wide shot","subjects_lifecycle":[{"subject_id":"<|Subject1|>","display_name":"cyclist","subject_attribute":"a man in a yellow jersey"}],"init_frame_visual_description":"A cyclist waits at a crossing.","events":[{"event_index":0,"time_range_sec":"0 to 4","event_description":"He looks both ways.","camera_motion":[{"time_range_sec":"0 to 4","camera_motion":["static"]}],"contained_actions":[{"time_range_sec":"0 to 4","action":"<|Subject1|> looks left and right"}]},{"event_index":1,"time_range_sec":"4 to 10","event_description":"He rides off down the road.","camera_motion":[{"time_range_sec":"4 to 6","camera_motion":["static"]},{"time_range_sec":"6 to 10","camera_motion":["pan_right"]}],"contained_actions":[{"time_range_sec":"5 to 9","action":"<|Subject1|> pedals away"}]}],"quality":{"video_quality":"sharp","text_logos_overlays":null,"artifacts":null}}';
 
+// the four prompts of MiniMax's guide (docs/VIDEO_PROMPT_WRITING_GUIDE_base_en.md) and two of the MiniMax H3 extension's wiki
+const H3_PROMPTS = {
+    bakery: "integrated_multimodal_description: [Shot 1] Live-action, cinematic, a medium-wide shot frames a baker opening the shutters of a small street bakery before sunrise. The camera pushes in with small amplitude at slow speed as the middle-aged baker with a calm, slightly raspy voice (S1) places a fresh loaf on the wooden counter and says: <d>[English] First batch of the morning.</d> [Shot 2] At 00:05.000, the camera cuts to a close-up of steam rising from the sliced bread while the baker's final words carry over from the previous shot.\n\noverall_soundscape: Wooden shutters scrape open over a quiet street as trays clink softly inside the bakery. The doorbell rings once, followed by light footsteps and the crisp sound of bread being sliced.\n\nnon_diegetic_music: A soft acoustic-guitar pattern at a moderate tempo, joined by sparse upright-bass notes and a gentle fade at the end.",
+    train: "For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.\n\nintegrated_multimodal_description: [Shot 1] Live-action, cinematic, the young woman shown in <Picture 1> remains beside the rain-covered train window, preserving her appearance, clothing, seat position, and the carriage layout. The camera trucks right with small amplitude at slow speed as she lifts her gaze from the folded letter toward the passing city lights. Her reflection moves across the glass while the quiet, breathy young woman (S1) says: <d>[English] I get off at the next station.</d> She folds the letter along its existing crease.\n\noverall_soundscape: The train wheels produce a steady metallic rhythm beneath a low ventilation hum. Rain ticks against the window while paper rustles softly in her hands.\n\nnon_diegetic_music: Sustained cello notes at a slow tempo with widely spaced piano tones, gradually decreasing in volume.",
+    umbrella: "How the reference pictures align with the target video — Picture 1 (from Shot 1) aligns with the 0.00-second mark of the target video; Picture 2 (from Shot 1) aligns with the 8.00-second mark of the target video.\n\nintegrated_multimodal_description: [Shot 1] Live-action, cinematic, a rain-soaked cyclist begins in the position and framing established by Picture 1, holding a closed black umbrella beside a silver bicycle. The camera pulls out with small amplitude at slow speed as she releases the bicycle handle, raises the umbrella above her shoulder, and presses the runner upward until the canopy opens. Water rolls from the expanding fabric while she steps beneath it, rotates the handle into the final angle, and settles into the pose, spacing, and composition established by Picture 2 at the end of the shot.\n\noverall_soundscape: Rain falls steadily on the pavement, followed by the metallic click of the umbrella runner and the soft snap of the canopy opening. Water drips from the bicycle frame as distant traffic passes.\n\nnon_diegetic_music: N/A",
+    glass: "How the reference pictures align with the target video — <Picture 1> (from [Shot 1]) aligns with the 6.00-second mark of the target video.\n\nintegrated_multimodal_description: [Shot 1] Live-action, cinematic, a close shot begins with an intact drinking glass near the edge of a dark wooden table, while the same hand and sleeve visible in <Picture 1> approach from the right. The camera pushes in with small amplitude at slow speed as the fingertips strike the rim. The glass tips, falls, and hits the floor with a sharp impact; cracks spread through it as fragments slide outward. Toward the end, the moving pieces lose momentum and settle into the exact broken arrangement, hand position, camera angle, lighting, and final composition established by <Picture 1>.\n\noverall_soundscape: Fingertips tap the glass before it scrapes across the tabletop, falls, and breaks with a sharp crash. Small fragments scatter and gradually stop sliding across the floor.\n\nnon_diegetic_music: A low electronic pulse at a slow tempo, ending immediately after the glass breaks.",
+    boteco: "integrated_multimodal_description: [Shot 1] Live-action, cinematic, a medium shot frames two Brazilian women in their thirties at a small table in a busy boteco in Rio de Janeiro at night [...] The woman with curly hair in a red and black Flamengo shirt, with a warm, lively voice (S1), leans forward laughing and says: <d>[Portuguese] Não acredito que você ainda torce pro Fluminense!</d> The camera pushes in with small amplitude at slow speed as the woman with straight black hair in a maroon, green and white Fluminense shirt, with a low, teasing voice (S2), raises her glass with a smirk and answers: <d>[Portuguese] Pelo menos o meu time sabe jogar bola.</d> Both burst out laughing and clink their glasses.\n\noverall_soundscape: Crowd chatter and clinking glasses fill the bar while the football commentary from the TV plays underneath. The two women laugh loudly and their glasses clink together at the end.\n\nnon_diegetic_music: N/A",
+    lighthouse: "integrated_multimodal_description: [Shot 1] Live-action, cinematic, a wide shot frames a white-and-red striped lighthouse on a rocky point at dusk, waves breaking white against the rocks under a stormy violet sky. An old lighthouse keeper in a yellow oilskin coat climbs the last steps to the outside gallery, holding the rail against the wind. The camera trucks left with small amplitude at slow speed as he opens the lantern-room door; a moment later the great lamp flares on and a bright white beam sweeps out across the sea. He steps back onto the gallery, raises a hand toward the passing beam and (S1) calls out in a rough, cheerful voice: <d>[Norwegian] Der lyser hun! Trygg reise hjem!</d> The shot ends with the lamp blazing, its beam crossing the dark water, and the small figure in yellow on the gallery with one hand raised.\n\noverall_soundscape: Howling wind, waves crashing on the rocks, the creak of the metal door and the rising hum of the lamp; gulls cry in the distance.\n\nnon_diegetic_music: A low, swelling string chord rises when the lamp comes on.",
+};
+
 // Ming-Image's own example prompt (inclusionAI/Ming-Image, assets/t2i_four_seasons_cabin_prompt.json, MIT License)
 const MING_SEASONS = require("node:fs").readFileSync(path.join(__dirname, "fixtures", "ming_four_seasons_prompt.json"), "utf8")
     .replace(/\r\n/g, "\n").trimEnd();
@@ -859,6 +869,255 @@ const tests = {
         assert.equal(R.presetArch("toString", {}), "tostring");
         assert.equal(R.presetArch(undefined, archs), "");
         assert.equal(R.presetArch("", archs), "");
+    },
+
+    // ---- shots of a video (MiniMax H3) ----
+    "H3: the prompts of MiniMax's guide and of the extension's wiki read and write back byte for byte"() {
+        for (const [name, prompt] of Object.entries(H3_PROMPTS)) assert.equal(R.writeH3(prompt, R.readH3(prompt)), prompt, name);
+    },
+    "H3: a shot is taken apart into actions, camera moves and spoken lines, in their order"() {
+        const model = R.readH3(H3_PROMPTS.bakery);
+        assert.deepEqual(model.shots.map((s) => [s.start, s.cut]), [[0, ""], [5000, "the camera cuts to"]]);
+        const [frame, camera, speech] = model.shots[0].parts;
+        assert.equal(frame.kind, "action");
+        assert.deepEqual([camera.kind, camera.move, camera.amp, camera.speed, camera.rest, camera.end], ["camera", "Push In", "small", "slow", "", ""]);
+        assert.deepEqual([speech.kind, speech.lang, speech.line], ["speech", "English", "First batch of the morning."]);
+        assert.deepEqual(R.h3SpeakersOf(speech), ["S1"]);
+        assert.match(speech.lead, /^as the middle-aged baker .* says:$/);
+        assert.deepEqual(R.h3Speakers(R.readH3(H3_PROMPTS.boteco)), ["S1", "S2"]);
+    },
+    "H3: every camera move of the guide is written as a sentence and read back"() {
+        for (const move of Object.keys(R.H3_MOVES)) {
+            for (const [amp, speed, rest] of [["", "", ""], ["small", "slow", "toward the letter"], ["large", "fast", ", revealing the door"], ["", "fast", ""]]) {
+                const text = R.h3PartText({kind: "camera", move, amp, speed, rest, end: "."});
+                const [part, ...more] = R.h3Parse(text);
+                assert.equal(more.length, 0, text);
+                assert.deepEqual([part.kind, part.move, part.amp, part.speed, part.rest, part.end], ["camera", move, amp, speed, rest, "."], text);
+            }
+        }
+        assert.equal(R.h3PartText({kind: "camera", move: "Push In", amp: "small", speed: "slow", rest: "toward the folded letter in her hands", end: "."}),
+            "The camera pushes in with small amplitude at slow speed toward the folded letter in her hands.");
+        assert.equal(R.h3PartText({kind: "camera", move: "Static Shot", amp: "", speed: "", rest: "as the runner exits the frame", end: "."}),
+            "The camera holds a static shot as the runner exits the frame.");
+    },
+    "H3: odd texts keep every character of every part"() {
+        for (const text of ["He says <d>no language</d>, then leaves.", "Two lines (S1): <d>[English] A.</d> and then adds, <d>[English] B!</d> Done.",
+            "The man (S1) says in an off-screen voiceover: <d>[English] I still remember that road.</d> while his lips remain completely closed.",
+            "She (S1) sings:\n<d>[French] la la\nla</d>  Two spaces.", "A line that never closes: <d>[English] Wait", "Mr. Smith waves... then 3.5 cats run. A sign reads \"OPEN.\" The end",
+            "The Camera Pushes In. The camera pushes in quickly", "At 3 seconds a train arrives. At 4 seconds, the camera pans right. At 7.125 seconds it stops. At 1 second he nods.",
+            "O céu fica azul. É noite. <scenetrans>", "The lens (50mm) [wide] holds; nothing moves"]) {
+            const parts = R.h3Parse(text);
+            assert.equal(parts.map((p, i) => (i ? p.gap : "") + R.h3PartText(p)).join(""), text);
+        }
+    },
+    "H3: a plain prompt becomes Shot 1, word for word, and a mention of a shot starts none"() {
+        const plain = "A cat sleeps on a red sofa. It wakes up at the sound of [Shot 2] rain";
+        const model = R.readH3(plain);
+        assert.equal(model.shots.length, 1);
+        assert.equal(R.buildH3(model), `integrated_multimodal_description: [Shot 1] ${plain}\n\nnon_diegetic_music: N/A`);
+        assert.equal(R.readH3("[Shot 1] A man waves. [Shot 2] At 00:02.000, the camera cuts to the man from [Shot 3] again.").shots.length, 2);
+    },
+    "H3: shots without a time are spread over the clip, a style before Shot 1 and line breaks stay"() {
+        const model = R.readH3("integrated_multimodal_description:\nA grainy 1980s home video.\n[Shot 1] A park.\n[Shot 2] A lake.\n[Shot 3] A hill.", 9000);
+        assert.deepEqual(model.shots.map((s) => s.start), [0, 3000, 6000]);
+        assert.equal(model.untimed, 2);
+        assert.equal(R.buildH3(model), "integrated_multimodal_description: A grainy 1980s home video.\n[Shot 1] A park.\n[Shot 2] At 00:03.000, A lake.\n[Shot 3] At 00:06.000, A hill.\n\nnon_diegetic_music: N/A");
+    },
+    "H3: the line about the pictures and the LoRA tags stay, once"() {
+        const line = "For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.";
+        const prompt = `<lora:h3-turbo:1> ${line}\n\nA woman looks up.`;
+        const model = R.readH3(prompt);
+        assert.equal(model.shots[0].parts[0].text, "A woman looks up.");
+        const once = R.writeH3(prompt, model);
+        assert.equal(once, `${line}\n\nintegrated_multimodal_description: [Shot 1] A woman looks up.\n\nnon_diegetic_music: N/A <lora:h3-turbo:1>`);
+        assert.equal(R.writeH3(once, R.readH3(once)), once);
+        // words of the Additional prompt go after a blank line, so they are not read as more of the music
+        const words = R.writeH3(once, model, {extra: "h3style <lora:h3-turbo:0.8>", seenExtra: "<lora:h3-turbo:1>"});
+        assert.ok(words.endsWith("non_diegetic_music: N/A\n\nh3style <lora:h3-turbo:0.8>"));
+        assert.equal(R.h3Extra(words), "h3style <lora:h3-turbo:0.8>");
+        assert.equal(R.writeH3(words, R.readH3(words)), words);
+        // neither is part of the scene, so a Write knows the prompt is still the one it read
+        assert.equal(R.h3Scene(`${line} <lora:a:1>`), "");
+        assert.equal(R.h3Scene(`${line}\n\na dog <lora:a:1>`), R.h3Scene("a dog"));
+        assert.notEqual(R.h3Scene("a dog"), R.h3Scene("a cat"));
+    },
+    "H3: a prompt in the reference layout (Ref2VA) is never changed"() {
+        const prompt = "subject_definitions:\n<Subject 1> is the dog in <Picture 1>.\n\nsummary:\n[reference generation] A dog runs.\n\nretention_analysis:\n"
+            + "<Subject 1> (appears in [Shot 1]): fully_preserved - its fur.\n\ndetailed_description:\nA film.\n[Shot 1] <Subject 1> runs.\n\noverall_soundscape:\nWind.\n\nnon_diegetic_music:\nN/A";
+        assert.equal(R.readH3(prompt), null);
+        assert.equal(R.writeH3(prompt, R.newH3(), {extra: "words"}), prompt);
+    },
+    "H3: the clip's length comes from Frames, and the cuts keep their share of it, there and back"() {
+        assert.equal((R.h3Duration(124) / 1000).toFixed(2), "5.17");
+        assert.equal(R.h3Duration(192), 8000);
+        assert.equal(R.h3Duration(180), 8000);
+        assert.equal(R.h3Duration(1), 0);
+        assert.ok(R.h3Duration(5) > 0);
+        assert.equal(R.h3Stamp(3500), "00:03.500");
+        assert.equal(R.h3Stamp(75250.4), "01:15.250");
+        assert.deepEqual(["00:03.500", "3.5", "1:02", "x"].map(R.parseH3Stamp), [3500, 3500, 62000, null]);
+        const model = R.readH3("[Shot 1] A. At 2.5 seconds he waves. [Shot 2] At 00:03.517, the camera cuts to a dog. [Shot 3] At 00:06.001, the camera cuts to a cat.");
+        const short = R.fitH3(model, 8000, R.h3Duration(124));
+        assert.match(R.buildH3(short), /At 1\.6 seconds he waves.*\[Shot 2\] At 00:02\.271,/);
+        let back = short;
+        for (const frames of [141, 73, 362, 22, 192]) back = R.fitH3(back, back === short ? R.h3Duration(124) : back.length, R.h3Duration(frames)), back.length = R.h3Duration(frames);
+        assert.equal(R.buildH3(back), R.buildH3(model));
+        const many = R.newH3();
+        many.shots = Array.from({length: 12}, (_, k) => ({start: k * 600, cut: "", gap: " ", parts: []}));
+        const tiny = R.fitH3(many, 8000, 500).shots.map((s) => s.start);
+        assert.ok(tiny.every((t, i) => t < 500 && (i === 0 || t > tiny[i - 1])));
+    },
+    "H3: shots are split, joined and deleted, and parts moved, with their sentences still right"() {
+        const model = R.readH3(H3_PROMPTS.boteco);
+        const text = (m) => R.buildH3(m).split("\n")[0];
+        R.splitH3(model, 0, 8000);
+        assert.deepEqual(model.shots.map((s) => [s.start, s.cut]), [[0, ""], [4000, "the camera cuts to"]]);
+        R.mergeH3(model, 0);
+        assert.equal(text(model).toLowerCase().replace(/\W/g, ""), text(R.readH3(H3_PROMPTS.boteco)).toLowerCase().replace(/\W/g, ""));
+        const two = R.readH3("[Shot 1] A dog runs. The camera pans left. [Shot 2] At 00:04.000, the camera cuts to a cat. It sleeps.");
+        assert.deepEqual(R.moveH3(two, 0, 1, 7900, 8000), [1, 2]);
+        assert.equal(text(two), "integrated_multimodal_description: [Shot 1] A dog runs. [Shot 2] At 00:04.000, the camera cuts to a cat. It sleeps. The camera pans left.");
+        R.deleteH3(two, 0);
+        assert.equal(text(two), "integrated_multimodal_description: [Shot 1] A cat. It sleeps. The camera pans left.");
+        // a camera move taken out of a sentence ends one of its own
+        const bakery = R.readH3(H3_PROMPTS.bakery);
+        R.moveH3(bakery, 0, 1, 4999, 8000);
+        assert.match(text(bakery), /before sunrise\. As the middle-aged baker .*<\/d> The camera pushes in with small amplitude at slow speed\. \[Shot 2\]/);
+    },
+    "H3: parts are drawn in their order inside their shot, and a timed one at its time"() {
+        const parts = R.h3Parse("A man walks in. The camera pans left. At 3 seconds a train arrives. He waves.");
+        const spans = R.layoutH3(parts, 0, 4000);
+        assert.equal(spans.length, 4);
+        assert.equal(spans[2].from, 3000);
+        spans.forEach((s, i) => assert.ok(s.to > s.from && s.to <= 4000 && (i === 0 || s.from >= spans[i - 1].to - 1e-6)));
+    },
+    "H3: a line is given to another speaker by its ID"() {
+        const part = {kind: "speech", lead: "The woman (S1) says:", lang: "English", line: "Hi.", at: null};
+        R.speakerH3(part, "S2");
+        assert.equal(part.lead, "The woman (S2) says:");
+        part.lead = "The woman says:";
+        R.speakerH3(part, "S1,S2");
+        assert.equal(part.lead, "The woman says (S1,S2):");
+        assert.deepEqual(R.h3SpeakersOf(part), ["S1", "S2"]);
+    },
+    "H3: what the guide asks is checked"() {
+        assert.deepEqual(R.checkH3(R.readH3(H3_PROMPTS.bakery), 8000, ""), []);
+        const model = R.readH3("[Shot 1] The speaker (S1) says: <d>[English] one two three four five six seven eight nine ten eleven twelve</d> "
+            + "[Shot 2] At 00:01.000, the camera cuts to The camera pans left. At 9 seconds he waves. [Shot 3] At 00:07.000,");
+        const problems = R.checkH3(model, 8000, "How the reference pictures align with the target video — <Picture 1> (from [Shot 1]) aligns with the 5.17-second mark of the target video.").join("\n");
+        for (const expected of [/Say who S1 is/, /Shot 1 lasts 1 s and its lines take about 4\.3 s/, /Shot 2 starts with/, /Shot 2 says "9 seconds"/, /Shot 3 says nothing/,
+            /Soundscape is empty/, /5\.17 s of Shot 1, and the clip ends at 8\.00 s in Shot 3/]) assert.match(problems, expected);
+    },
+    "H3: a camera sentence gives its amplitude and speed, medium and normal too, in either order, and keeps its words"() {
+        const sizes = {small: "small", medium: "", large: "large"}, speeds = {slow: "slow", normal: "", medium: "", fast: "fast"};
+        for (const [size, amp] of Object.entries(sizes)) for (const [pace, speed] of Object.entries(speeds)) {
+            for (const said of [`with ${size} amplitude at ${pace} speed`, `at ${pace} speed with ${size} amplitude`, `with ${size} amplitude`, `at ${pace} speed`]) {
+                for (const rest of ["", "toward the door", ", revealing the door"]) {
+                    const text = `The camera trucks left ${said}${rest && rest[0] !== "," ? " " : ""}${rest}.`;
+                    const [part, ...more] = R.h3Parse(text);
+                    assert.equal(more.length, 0, text);
+                    assert.deepEqual([part.kind, part.move, part.amp, part.speed, part.rest], ["camera", "Truck Left", said.includes("amplitude") ? amp : "", said.includes("speed") ? speed : "", rest], text);
+                    assert.equal(R.h3PartText(part), text);
+                }
+            }
+        }
+        // said again by the panel, once one of them is picked there
+        const [part] = R.h3Parse("The camera trucks left with medium amplitude at fast speed.");
+        delete part.how;
+        assert.equal(R.h3PartText(part), "The camera trucks left at fast speed.");
+        assert.equal(R.h3Parse("The camera pans left at fast speeds.")[0].rest, "at fast speeds");
+        const prompt = "integrated_multimodal_description: [Shot 1] A dog runs. The camera trucks left at normal speed with medium amplitude as it barks. He (S1) says: <d>Hi.</d>\n\nnon_diegetic_music: N/A";
+        assert.equal(R.writeH3(prompt, R.readH3(prompt)), prompt);
+    },
+    "H3: a part after one that ends in ; , : or a dash goes on with its sentence"() {
+        const shot = (text, lead) => R.tidyH3({parts: [{kind: "action", text, at: null}, {kind: "speech", lead, lang: "English", line: "Hi.", after: "", at: null}]}, 1);
+        for (const end of [";", ",", ":", " -", "\u2014"]) {
+            assert.equal(shot(`a green light flashes on her${end}`, "the woman (S1) says:").parts[1].lead, "the woman (S1) says:", end);
+            assert.equal(shot(`a green light flashes on her${end}`, "The woman (S1) says:").parts[1].lead, "the woman (S1) says:", end);
+        }
+        for (const end of [".", "!", "?", "\u2026", ".\""]) assert.equal(shot(`a green light flashes on her${end}`, "the woman (S1) says:").parts[1].lead, "The woman (S1) says:", end);
+        const camera = R.tidyH3({parts: [{kind: "action", text: "A dog runs;", at: null}, {kind: "camera", move: "Pan Left", rest: "", end: ".", at: null}]}, 0);
+        assert.equal(camera.parts.map(R.h3PartText).join(" "), "A dog runs; the camera pans left.");
+    },
+    "H3: the speaker in the words, in the menu's list and in the lanes is the same one"() {
+        const part = {kind: "speech", lead: "the woman lifts her mask and says, out of breath:", lang: "English", line: "Hi.", at: null};
+        const model = R.readH3("[Shot 1] A tall woman (S1) faces a man (S2).");
+        model.shots[0].parts.push(part);
+        // two people with an ID, and no one speaks yet
+        assert.deepEqual([R.h3Known(model), R.h3Speakers(model)], [["S1", "S2"], []]);
+        R.speakerH3(part, "S1");
+        assert.deepEqual([part.lead, R.h3SpeakersOf(part), R.h3Speakers(model)], ["the woman lifts her mask and says, out of breath (S1):", ["S1"], ["S1"]]);
+        R.speakerH3(part, "S3");
+        assert.deepEqual([R.h3SpeakersOf(part), R.h3Speakers(model), R.h3Known(model)], [["S3"], ["S3"], ["S1", "S2", "S3"]]);
+        R.speakerH3(part, "");
+        assert.deepEqual([part.lead, R.h3SpeakersOf(part), R.h3Speakers(model)], ["the woman lifts her mask and says, out of breath:", [], []]);
+        // typed in the words
+        part.lead = "the woman (S2) says:";
+        assert.deepEqual([R.h3SpeakersOf(part), R.h3Speakers(model)], [["S2"], ["S2"]]);
+        // a new line's words, without their ID and with it again
+        const fresh = {kind: "speech", lead: R.h3Lead("S1"), line: "", at: null};
+        R.speakerH3(fresh, "");
+        assert.equal(fresh.lead, "The speaker says:");
+        R.speakerH3(fresh, "S2");
+        assert.equal(fresh.lead, R.h3Lead("S2"));
+    },
+    "H3: a speaker an earlier shot or action introduced is not asked for again, and a cut to a picture is one"() {
+        const scene = (first, third) => R.readH3(`[Shot 1] ${first} [Shot 2] At 00:02.000, the camera cuts to ${third}\n\noverall_soundscape: Steps.`);
+        const check = (first, third) => R.checkH3(scene(first, third), 6000, "").join("\n");
+        assert.doesNotMatch(check("A tall woman with a red glove (S1).", "a dog. The speaker (S1) says: <d>[English] Hi.</d>"), /Say who/);
+        assert.match(check("A tall woman with a red glove.", "a dog. The speaker (S1) says: <d>[English] Hi.</d>"), /Say who S1 is/);
+        // introduced only after the line
+        assert.match(check("The speaker (S1) says: <d>[English] Hi.</d>", "a tall woman (S1)."), /Say who S1 is/);
+        assert.match(check("A tall woman (S1).", "a dog. The speaker (S2) says: <d>[English] Hi.</d>"), /Say who S2 is/);
+        // the fencing scene: its third shot shows the woman in the words before her line
+        const closeUp = "a close-up of the woman as a green light flashes on her; she lifts her mask, her face sweaty and smiling, and says, out of breath: <d>[English] That one was mine!</d>";
+        assert.equal(check("A tall woman (S1).", closeUp), "");
+        assert.match(check("A tall woman (S1).", "the woman (S1) says: <d>[English] Hi.</d>"), /Shot 2 starts with "the camera cuts to"/);
+        assert.match(check("A tall woman (S1).", "the camera pans left."), /Shot 2 starts with "the camera cuts to"/);
+    },
+    "H3: undo brings back a deleted shot or part, where the clip's length is now"() {
+        const history = R.createHistory();
+        const st = {model: R.readH3("[Shot 1] A dog runs. The camera pans left. [Shot 2] At 00:04.000, the camera cuts to a cat; it sleeps."), duration: 8000, selected: 1, part: -1, extra: "", seenExtra: ""};
+        const text = () => R.buildH3(st.model).split("\n")[0], whole = text();
+        history.remember(R.saveH3(st));
+        R.deleteH3(st.model, 1);
+        Object.assign(st, {selected: 0});
+        const without = text();
+        assert.doesNotMatch(without, /cat/);
+        history.remember(R.saveH3(st));
+        st.model.shots[0].parts.splice(1, 1);
+        R.tidyH3(st.model.shots[0], 0);
+        assert.doesNotMatch(text(), /pans/);
+        R.restoreH3(st, history.undo(R.saveH3(st)));
+        assert.equal(text(), without);
+        R.restoreH3(st, history.undo(R.saveH3(st)));
+        assert.deepEqual([text(), st.selected, history.canUndo], [whole, 1, false]);
+        R.restoreH3(st, history.redo(R.saveH3(st)));
+        assert.equal(text(), without);
+        // Frames changed in between: the shot comes back with its share of the clip
+        st.duration = 4000;
+        R.restoreH3(st, history.undo(R.saveH3(st)));
+        assert.equal(st.model.shots[1].start, 2000);
+        // what is restored is a copy: a later change does not reach the step it came from
+        const saved = R.saveH3(st);
+        R.restoreH3(st, saved);
+        R.deleteH3(st.model, 0);
+        assert.equal(saved.model.shots.length, 2);
+    },
+    "H3: Auto opens the timeline for its video models, not for the ones that make still pictures"() {
+        for (const ckpt of ["MiniMax H3\\minimax_h3_fl2va_pruned_int8_convrot.safetensors", "minimax_h3_fl2va_pruned-Q4_K.gguf", "fastvideo_fasth3_8step_v2_pruned_int8_convrot.safetensors",
+            "minimax_h3_ref2va_pruned_w4a8_mixed.safetensors", "MiniMax-H3-FL2VA-Acc-8Step_pruned_comfy.safetensors"]) {
+            assert.equal(R.resolveFormat("auto", "", ckpt), "h3", ckpt);
+            assert.equal(R.resolveFormat("auto", "h3", ckpt), "h3", ckpt);
+        }
+        for (const ckpt of ["minimax_h3_image_pruned_w4a8.safetensors", "MiniMax-H3-Image.safetensors", "P-H3-Image_int8.safetensors", "p_h3_image.safetensors", "ph3.safetensors"]) {
+            for (const preset of ["", "h3", "ph3", "h3i"]) assert.equal(R.resolveFormat("auto", preset, ckpt), "none", `${preset} ${ckpt}`);
+        }
+        assert.equal(R.resolveFormat("auto", R.presetArch("MiniMax H3", {"MiniMax H3": "h3", "P-H3-Image": "ph3"}), "my_video.safetensors"), "h3");
+        for (const preset of ["ph3", "h3i"]) assert.equal(R.resolveFormat("auto", preset, "my_stills.safetensors"), "none");
+        assert.equal(R.resolveFormat("auto", "", "graph3d_xl.safetensors"), "none");
+        assert.equal(R.resolveFormat("auto", "", "minimax_music_3.safetensors"), "none");
+        assert.equal(R.resolveFormat("h3", "moss", ""), "h3");
     },
 
     "Ideogram: the boxes become Ideogram's JSON caption, keys in the trained order, boxes on the 0-1000 grid": () => {
