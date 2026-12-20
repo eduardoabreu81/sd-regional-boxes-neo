@@ -20,7 +20,7 @@ import gradio as gr
 from modules import script_callbacks, scripts, shared
 from modules.ui_extra_networks import ExtraNetworksPage, register_page
 
-from lib_regional_boxes import marks, presets, reforge
+from lib_regional_boxes import marks, presets
 from lib_regional_boxes.styles import style_caption
 
 INFOTEXT = "Regional boxes"
@@ -63,9 +63,6 @@ def on_app_started(_demo, app):
     # Auto reads the UI preset's architecture, and the dropdown shows a preset's name since Forge Neo's preset rewrite
     presets.add_route(app)
 
-
-# reForge: no "not verified with third-party scripts" notice naming Regional Boxes on every generation
-reforge.mark_verified()
 
 script_callbacks.on_ui_settings(on_ui_settings)
 script_callbacks.on_before_ui(on_before_ui)
