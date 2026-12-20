@@ -2118,6 +2118,19 @@
             })
             .catch(() => {});
     }
+    // whether the extension escapes the layout's braces for Dynamic Prompts (GET regional-boxes/v1/dynamic-prompts): only
+    // with a dynamicprompts library that reads \\{ (0.32 and newer); not known yet or no answer, not
+    let dynamicPromptsEscapes = false;
+    const dynamicPromptsListeners = [];  // each panel's checkSize, run again once the answer is in
+    function loadDynamicPromptsEscapes() {
+        fetch("regional-boxes/v1/dynamic-prompts")
+            .then((response) => (response.ok ? response.json() : null))
+            .then((data) => {
+                dynamicPromptsEscapes = data?.escapes === true;
+                dynamicPromptsListeners.forEach((listener) => listener());
+            })
+            .catch(() => {});
+    }
     function currentPresetArch() {
         const name = gradioApp().querySelector("#forge_ui_preset input")?.value?.trim() || "";
         if (name && Object.keys(presetArchs).length && !Object.hasOwn(presetArchs, name)) loadPresetArchs(name);
@@ -3958,14 +3971,28 @@
 
         // sd-dynamic-prompts' own switch in this tab: on, it drops the braces of the layout before the model reads it
         const dynamicPrompts = () => app.querySelector(`#tab_${tab} #sddp-dynamic-prompts-enabled input[type=checkbox]`);
+        // and its Jinja templates switch, in an accordion Gradio 6 (reForge) builds only once it is open: not there, off
+        const jinjaTemplates = () => app.querySelector(`#tab_${tab} #sddp-enable-jinja-templates input[type=checkbox]`);
+
+        // whether the layout's braces reach the model with Dynamic Prompts on: the extension escapes them before it runs
+        // (lib_regional_boxes/dynamic_prompts.py), when its library reads the escapes, with its standard { } delimiters
+        // and Jinja templates off
+        function dynamicPromptsKeepsLayout() {
+            const o = forgeOpts();
+            return dynamicPromptsEscapes && (o.dp_parser_variant_start ?? "{") === "{" && (o.dp_parser_variant_end ?? "}") === "}" && !jinjaTemplates()?.checked;
+        }
 
         // the warnings the formats that write JSON share, then MOSS's own about the size
         function checkSize() {
             const lines = [];
-            // with MOSS-Image, the MOSS-Image extension puts the { } back before the model reads the layout: no warning
-            if (dynamicPrompts()?.checked && (format() === FORMATS.coords || format() === FORMATS.ideogram || (format() === FORMATS.moss && !mossKeepsLayout()))) {
-                lines.push("⚠ Dynamic Prompts is on: it removes the layout's { } before the model reads it, and the boxes can be lost. "
-                    + "Turn off Dynamic Prompts enabled in its accordion below"
+            // with MOSS-Image, the MOSS-Image extension also puts the { } back before the model reads the layout
+            if (dynamicPrompts()?.checked && !dynamicPromptsKeepsLayout()
+                && (format() === FORMATS.coords || format() === FORMATS.ideogram || (format() === FORMATS.moss && !mossKeepsLayout()))) {
+                // its library reads the escaped braces, so only Jinja or delimiters of its own are in the way
+                const cause = dynamicPromptsEscapes ? " with Jinja templates or variant delimiters of its own" : "";
+                const fix = dynamicPromptsEscapes ? "Turn off Jinja templates, or Dynamic Prompts enabled," : "Turn off Dynamic Prompts enabled";
+                lines.push(`⚠ Dynamic Prompts is on${cause}: it removes the layout's { } before the model reads it, and the boxes can be lost. `
+                    + `${fix} in its accordion below`
                     + (format() === FORMATS.moss ? ", or install the MOSS-Image extension (0.1.8 or newer), which puts them back." : "."));
             }
             const ta = prompt();
@@ -5356,6 +5383,8 @@
             checkSize();
         });
         dynamicPrompts()?.addEventListener("change", checkSize);
+        jinjaTemplates()?.addEventListener("change", checkSize);
+        dynamicPromptsListeners.push(checkSize);
         // "Resize to" / "Resize by", the scale and the input picture all change the size Forge's preview shows. Gradio 6
         // (reForge) builds the "Resize by" tab, preview included, only once it is opened: the preview is watched from
         // whenever it is there, and again if Gradio builds a new one
@@ -5435,6 +5464,7 @@
     }
     onUiLoaded(() => {
         loadPresetArchs();
+        loadDynamicPromptsEscapes();
         mountHosts();
     });
     if (typeof onAfterUiUpdate === "function") onAfterUiUpdate(mountHosts);

@@ -2,8 +2,8 @@
 # Entry point: the Regional Boxes panel in txt2img and img2img. The panel itself runs in the browser
 # (javascript/regional_boxes.js) and writes the prompt; the script draws the boxes into the picture Qwen-Image 2.1 edits
 # when the panel is in "Marks on image" mode (on Forge Neo the img2img input, on reForge the first of its "Reference
-# images"), and moves the Styles picked into the caption of a MOSS-Image layout. Nothing of Forge Neo or reForge is
-# patched.
+# images"), moves the Styles picked into the caption of a MOSS-Image layout, and keeps the layouts whole with
+# sd-dynamic-prompts on (lib_regional_boxes/dynamic_prompts.py). Nothing of Forge Neo or reForge is patched.
 #
 # reForge makes videos in a tab of its own, Video: the panel is there too, for the timeline of MiniMax H3.
 #
@@ -20,7 +20,7 @@ import gradio as gr
 from modules import script_callbacks, scripts, shared
 from modules.ui_extra_networks import ExtraNetworksPage, register_page
 
-from lib_regional_boxes import marks, presets
+from lib_regional_boxes import dynamic_prompts, marks, presets
 from lib_regional_boxes.styles import style_caption
 
 INFOTEXT = "Regional boxes"
@@ -62,6 +62,8 @@ def on_before_ui():
 def on_app_started(_demo, app):
     # Auto reads the UI preset's architecture, and the dropdown shows a preset's name since Forge Neo's preset rewrite
     presets.add_route(app)
+    # whether Dynamic Prompts' library keeps the layout's escaped braces, for the panel's warning
+    dynamic_prompts.add_route(app)
 
 
 script_callbacks.on_ui_settings(on_ui_settings)
@@ -98,6 +100,16 @@ class RegionalBoxesScript(scripts.Script):
         return [data]
 
     def before_process(self, p, data="", *args, **kwargs):
+        self._fold_styles(p)
+        # with Dynamic Prompts on, the layout's own braces are escaped so it reaches the model whole (after the Styles
+        # are folded into its caption, which they are part of then)
+        dynamic_prompts.prepare(p, shared.opts)
+
+    def before_process_batch(self, p, *args, **kwargs):
+        # Dynamic Prompts has made the batch's prompts by now: the prompt as written goes back for the infotext and grid
+        dynamic_prompts.restore(p)
+
+    def _fold_styles(self, p):
         # with a MOSS-Image layout as the prompt, the Styles' words go into its caption, where the model reads them as
         # part of the scene, instead of after the layout or around it; Forge is then left no style to apply. Done before
         # Forge applies them (setup_prompts) and before sd-dynamic-prompts takes the layout's braces off (process)

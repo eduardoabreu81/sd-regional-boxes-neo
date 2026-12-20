@@ -180,7 +180,7 @@ Full version history: [Changelog](https://github.com/eduardoabreu81/sd-regional-
 ### 🛡️ Safe by Design
 
 - Changes no Forge Neo file and adds no generation setting of its own
-- Works with **sd-dynamic-prompts** installed, and warns while it is on with FLUX 3, and with MOSS-Image without the MOSS-Image extension, since it breaks their layouts
+- Works with **sd-dynamic-prompts** installed. When its dynamicprompts library is 0.32 or newer, as with [Panchovix's version for reForge](https://github.com/Panchovix/sd-dynamic-prompts-reforge), the layout keeps its own `{ }` and choices such as `{red|blue}` in a caption still expand. With the older library (0.31, the one sd-dynamic-prompts installs on Forge Neo) it warns while Dynamic Prompts is on with FLUX 3, Ideogram, and MOSS-Image without the MOSS-Image extension, since it breaks their layouts
 - The infotext records which boxes were drawn
 
 ---
@@ -243,7 +243,7 @@ For edits, use img2img with **Denoising strength** 1 and the model's reference o
 - The frame takes the shape of your **Width** and **Height**
 - MOSS-Image layouts are in pixels of the picture's size, so a new size moves the boxes in the prompt with it; if you changed the boxes' numbers by hand in the prompt, they are left as they are and the panel asks you to **Write to prompt** again
 - With MOSS-Image, write the scene description in English for the best results, and give text boxes room for their words
-- Turn off **Dynamic Prompts enabled** (sd-dynamic-prompts) when you use FLUX 3 layouts, or MOSS-Image layouts without the [MOSS-Image extension](https://github.com/eduardoabreu81/moss-image-forge-neo): it removes the layout's `{ }` before the model reads it, and the boxes are lost. The panel warns you while it is on; **Read from prompt** still reads a layout that lost its braces, and **Write to prompt** puts them back
+- **Dynamic Prompts** (sd-dynamic-prompts) takes the layout's `{ }` for choices. With its dynamicprompts library 0.32 or newer (Panchovix's version for reForge) the layout reaches the model as written, and `{red|blue}` or a wildcard in a caption still picks one, unless its **Jinja templates** or variant delimiters other than `{ }` are set. With the 0.31 library sd-dynamic-prompts installs on Forge Neo, turn off **Dynamic Prompts enabled** for FLUX 3 and Ideogram layouts, and for MOSS-Image layouts without the [MOSS-Image extension](https://github.com/eduardoabreu81/moss-image-forge-neo). The panel warns you when the boxes can be lost; **Read from prompt** still reads a layout that lost its braces, and **Write to prompt** puts them back
 
 ---
 
