@@ -9,7 +9,7 @@
 [![Forge Neo](https://img.shields.io/badge/Forge-Neo-blue)](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo)
 [![reForge](https://img.shields.io/badge/reForge-Gradio_6-blue)](https://github.com/Panchovix/stable-diffusion-webui-reForge)
 [![Gradio](https://img.shields.io/badge/Gradio-4.40_%7C_6-orange)](https://gradio.app/)
-[![Version](https://img.shields.io/badge/Version-0.11.0-brightgreen)](https://github.com/eduardoabreu81/sd-regional-boxes-neo)
+[![Version](https://img.shields.io/badge/Version-0.12.0-brightgreen)](https://github.com/eduardoabreu81/sd-regional-boxes-neo)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-green.svg)](LICENSE)
 
 > **Extension for [Stable Diffusion WebUI Forge - Neo](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo) and [reForge](https://github.com/Panchovix/stable-diffusion-webui-reForge)**
@@ -39,15 +39,11 @@ For the **PAN 2** video model, the panel becomes a **timeline of the clip**: lay
 
 ## 🆕 What's New
 
-### v0.11.0 - A Timeline For MiniMax H3
+### v0.12.0 - Layouts Kept Whole Through Dynamic Prompts
 
-- **MiniMax H3 gets a timeline of shots** - split the clip, drag the cuts, and say in each shot what happens, how the camera moves and who speaks, in which language. **Write to prompt** turns it into the text layout H3 was trained on; in our test clip each cut came within two frames of its time ([the clip, its prompt and its settings](https://github.com/eduardoabreu81/sd-regional-boxes-neo/wiki/MiniMax-H3-Timeline))
-- **Any H3 prompt comes back to the timeline** - **Read from prompt** takes a prompt apart into shots, a plain one included. The line about the first and last picture and your LoRA tags stay as they were, and a reference prompt (Ref2VA) is left untouched
-- **The sound has its place** - one field for the soundscape and one for the music, for the whole clip
-- **The clip's length follows Frames** - change it and the cuts move with it
-- **Undo and Redo on the timeline** - for every change, a deleted shot or a **Clear** included
-- **In reForge's Video tab too** - the panel shows up there for H3, next to the settings the clip uses
-- **The "Tab" placement works on reForge** - with *Where the panel is* set to **Tab**, the panel did not appear in any tab
+- **Layouts reach the model whole with Dynamic Prompts on** - on reForge, with [Panchovix's sd-dynamic-prompts](https://github.com/Panchovix/sd-dynamic-prompts-reforge), the braces of MOSS-Image, Ming-Image, Ideogram, PAN 2 and FLUX 3 layouts are kept, while `{red|blue}` and wildcards in a caption or after the layout still pick one. It works with any dynamicprompts library from 0.32 on; with 0.31, the one sd-dynamic-prompts installs on Forge Neo, nothing changes and the panel still warns. The infotext and grid keep the prompt as you wrote it. Based on Panchovix's [reForge fork](https://github.com/Panchovix/sd-regional-boxes-reforge) of this extension, thanks to [@Panchovix](https://github.com/Panchovix)
+- **The Dynamic Prompts warning only shows when it applies** - with the newer library it only comes up while Jinja templates or variant delimiters of your own are set
+- **Off reForge's list of verified scripts** - the extension no longer adds itself to it; reForge decides which scripts it has verified
 
 The same LoRA in a box and in the Additional prompt at different weights is left as you wrote it.
 
