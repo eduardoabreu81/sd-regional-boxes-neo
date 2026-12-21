@@ -9,7 +9,7 @@
 [![Forge Neo](https://img.shields.io/badge/Forge-Neo-blue)](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo)
 [![reForge](https://img.shields.io/badge/reForge-Gradio_6-blue)](https://github.com/Panchovix/stable-diffusion-webui-reForge)
 [![Gradio](https://img.shields.io/badge/Gradio-4.40_%7C_6-orange)](https://gradio.app/)
-[![Version](https://img.shields.io/badge/Version-0.12.0-brightgreen)](https://github.com/eduardoabreu81/sd-regional-boxes-neo)
+[![Version](https://img.shields.io/badge/Version-0.13.0-brightgreen)](https://github.com/eduardoabreu81/sd-regional-boxes-neo)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-green.svg)](LICENSE)
 
 > **Extension for [Stable Diffusion WebUI Forge - Neo](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo) and [reForge](https://github.com/Panchovix/stable-diffusion-webui-reForge)**
@@ -39,11 +39,9 @@ For the **PAN 2** video model, the panel becomes a **timeline of the clip**: lay
 
 ## 🆕 What's New
 
-### v0.12.0 - Layouts Kept Whole Through Dynamic Prompts
+### v0.13.0 - Auto Follows the Cloud API Model
 
-- **Layouts reach the model whole with Dynamic Prompts on** - on reForge, with [Panchovix's sd-dynamic-prompts](https://github.com/Panchovix/sd-dynamic-prompts-reforge), the braces of MOSS-Image, Ming-Image, Ideogram, PAN 2 and FLUX 3 layouts are kept, while `{red|blue}` and wildcards in a caption or after the layout still pick one. It works with any dynamicprompts library from 0.32 on; with 0.31, the one sd-dynamic-prompts installs on Forge Neo, nothing changes and the panel still warns. The infotext and grid keep the prompt as you wrote it. Based on Panchovix's [reForge fork](https://github.com/Panchovix/sd-regional-boxes-reforge) of this extension, thanks to [@Panchovix](https://github.com/Panchovix)
-- **The Dynamic Prompts warning only shows when it applies** - with the newer library it only comes up while Jinja templates or variant delimiters of your own are set
-- **Off reForge's list of verified scripts** - the extension no longer adds itself to it; reForge decides which scripts it has verified
+- **Boxes for hosted models** - while the [Cloud API](https://github.com/eduardoabreu81/sd-cloud-api) extension generates, **Auto** picks the format by the hosted model chosen in its accordion instead of the checkpoint: coordinates for FLUX 3 and Krea v3 Edit, the layout prompt for MOSS-Image and the JSON caption for Ideogram 4. Cloud API then sends the boxes to each model in the field it reads
 
 The same LoRA in a box and in the Additional prompt at different weights is left as you wrote it.
 
