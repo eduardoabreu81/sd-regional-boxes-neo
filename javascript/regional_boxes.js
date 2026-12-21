@@ -2061,11 +2061,29 @@
         return String(archs && Object.hasOwn(archs, value) ? archs[value] : value).trim().toLowerCase();
     }
 
+    // Cloud API (sd-cloud-api): the hosted models that read one of these formats. The coordinates go out of the prompt
+    // into the model's own field (FLUX 3, FLUX 3.1 and Klein: bounding_boxes; Krea v3 Edit: regions, boxes on the
+    // reference pictures only); MOSS-Image and Ideogram read their layout in the prompt, as the local models do
+    const CLOUD_FORMATS = [
+        [/^blackforestlabs\/flux-3/i, FORMATS.coords],
+        [/^krea\/v3\/edit/i, FORMATS.coords],
+        [/(^|\/)moss-image(\/|$)/i, FORMATS.moss],
+        [/^ideogram\/v4/i, FORMATS.ideogram],
+    ];
+
+    function cloudFormat(endpoint) {
+        const id = String(endpoint || "");
+        const hit = CLOUD_FORMATS.find(([pattern]) => pattern.test(id));
+        return hit ? hit[1] : FORMATS.none;
+    }
+
     // Auto: coordinates for FLUX 3, marks for Qwen-Image 2.1, layout JSON for MOSS-Image, layers for Ming-Image, a JSON
     // caption for Ideogram 4 and 4.6, a world-state caption for PAN 2, shots for MiniMax H3 (its video models only),
-    // nothing for the other models. preset is the UI preset's architecture (presetArch), not its name
-    function resolveFormat(choice, preset, checkpoint) {
+    // nothing for the other models. preset is the UI preset's architecture (presetArch), not its name. cloud is the
+    // tab's entry of window.sdCloudApi ({active, endpoint}): while the Cloud API generates, its model decides
+    function resolveFormat(choice, preset, checkpoint, cloud) {
         if ([FORMATS.coords, FORMATS.marks, FORMATS.moss, FORMATS.ming, FORMATS.ideogram, FORMATS.pan2, FORMATS.h3].includes(choice)) return choice;
+        if (cloud && cloud.active) return cloudFormat(cloud.endpoint);
         const loaded = `${preset || ""} ${checkpoint || ""}`;
         if (preset === "pan2" || /(?<![a-z])pan[\s_.-]?2(?!\d)/i.test(checkpoint || "")) return FORMATS.pan2;
         if (/flux[-_.]?3/i.test(loaded)) return FORMATS.coords;
@@ -2092,7 +2110,7 @@
         H3_MOVES, H3_CUTS, h3Duration, h3Stamp, parseH3Stamp, h3Seconds, h3PartText, h3Parse, h3Parts, h3Speakers, h3SpeakersOf, h3Known, newH3, readH3, buildH3,
         h3Extra, h3Scene, writeH3, h3Length, fitH3, copyH3, h3SpeechTime, layoutH3, tidyH3, splitH3, mergeH3, deleteH3, moveH3, h3Lead, speakerH3, checkH3,
         saveH3, restoreH3,
-        presetArch, resolveFormat};
+        presetArch, resolveFormat, cloudFormat, CLOUD_FORMATS};
     if (typeof module !== "undefined" && module.exports) {
         module.exports = api;
         return;
@@ -2138,7 +2156,7 @@
     }
 
     const LABELS = {place: "place", add: "add new", ref: "from reference", remove: "remove"};
-    const FORMAT_LABELS = {auto: "Auto (by the loaded model)", coords: "FLUX 3 Image Klein (coordinates in the prompt)", marks: "Qwen-Image 2.1 (marks on the picture)",
+    const FORMAT_LABELS = {auto: "Auto (by the loaded model or the Cloud API model)", coords: "FLUX 3 Image Klein (coordinates in the prompt)", marks: "Qwen-Image 2.1 (marks on the picture)",
         moss: "MOSS-Image (layout JSON in the prompt)", ming: "Ming-Image (layers JSON in the prompt)",
         ideogram: "Ideogram 4 / 4.6 (JSON caption in the prompt)", pan2: "PAN 2 (timeline of the clip in the prompt)",
         h3: "MiniMax H3 video (timeline of the shots in the prompt)"};
@@ -3755,7 +3773,8 @@
         const dataBox = () => app.querySelector(`#regional_boxes_${tab}_data textarea`);
         // reForge makes videos in a tab of its own (scripts/regional_boxes.py says so): in the others H3 makes a still picture
         const videoElsewhere = () => state.format === FORMATS.auto && host.dataset.video === "tab" && tab !== "video" && loadedFormat() === FORMATS.h3;
-        const loadedFormat = () => resolveFormat(state.format, currentPresetArch(), app.querySelector("#setting_sd_model_checkpoint input")?.value);
+        const cloud = () => (window.sdCloudApi && window.sdCloudApi[tab]) || null;
+        const loadedFormat = () => resolveFormat(state.format, currentPresetArch(), app.querySelector("#setting_sd_model_checkpoint input")?.value, cloud());
         const format = () => (videoElsewhere() ? FORMATS.none : loadedFormat());
         // reForge: Qwen-Image 2.1 edits the first picture of its "Reference images" field, in txt2img and img2img alike;
         // the field is there only for a model that takes reference pictures (Forge Neo has none)
@@ -4153,6 +4172,7 @@
                     : fmt === FORMATS.moss ? "→ MOSS-Image: layout JSON" : fmt === FORMATS.ming ? "→ Ming-Image: layers JSON"
                         : fmt === FORMATS.ideogram ? "→ Ideogram: JSON caption" : fmt === FORMATS.pan2 ? "→ PAN 2: timeline"
                             : fmt === FORMATS.h3 ? "→ MiniMax H3: timeline" : videoElsewhere() ? "→ MiniMax H3: in the Video tab" : "→ this model reads no boxes";
+            if (state.format === FORMATS.auto && cloud()?.active) resolved.textContent += " (Cloud API model)";
             const timed = !!timeline(fmt);
             const draws = drawsMarks();
             drawLabel.style.display = draws ? "" : "none";
@@ -5416,6 +5436,8 @@
             const node = app.querySelector(`#${id}`);
             if (node) node.addEventListener("change", () => setTimeout(refreshFormat, 100));
         }
+        // the Cloud API extension says when its preset or model changes (window.sdCloudApi)
+        window.addEventListener("sd-cloud-api-change", () => setTimeout(refreshFormat, 50));
         // Gradio 4's dropdowns change their value without a change event, so a new preset or checkpoint went unnoticed
         // until a click in the panel, and a preset sets Frames without an input event, so a PAN 2 timeline kept the
         // length of the preset before it (0.1 s after h3): while the panel is open, it checks both once a second

@@ -825,6 +825,26 @@ const tests = {
     },
 
     // ---- auto format ----
+    "auto with the Cloud API on: the cloud model decides, not the local checkpoint"() {
+        const on = (endpoint) => ({active: true, endpoint});
+        for (const endpoint of ["blackforestlabs/flux-3.1/text-to-image", "blackforestlabs/flux-3/klein/edit-image",
+            "blackforestlabs/flux-3.1/fast/edit-image", "krea/v3/edit"]) {
+            assert.equal(R.resolveFormat("auto", "api", "sd_xl_base.safetensors", on(endpoint)), "coords", endpoint);
+        }
+        assert.equal(R.resolveFormat("auto", "api", "", on("fal-ai/moss-image")), "moss");
+        assert.equal(R.resolveFormat("auto", "api", "", on("ideogram/v4.6/edit")), "ideogram");
+        // a cloud model with no Regional Boxes format: none, even if the local checkpoint has one
+        assert.equal(R.resolveFormat("auto", "api", "flux3_image_klein.safetensors", on("fal-ai/nano-banana-2")), "none");
+        assert.equal(R.resolveFormat("auto", "moss", "moss.safetensors", on("openai/gpt-image-2")), "none");
+        // the Cloud API off: the local model as before
+        assert.equal(R.resolveFormat("auto", "moss", "x", {active: false, endpoint: "ideogram/v4"}), "moss");
+        assert.equal(R.resolveFormat("auto", "moss", "x", null), "moss");
+        // a format picked by hand always wins
+        assert.equal(R.resolveFormat("ming", "api", "", on("blackforestlabs/flux-3.1/text-to-image")), "ming");
+        assert.equal(R.cloudFormat(""), "none");
+        assert.equal(R.cloudFormat("fal-ai/moss-imagex"), "none");
+    },
+
     "auto: coordinates for FLUX 3, marks for Qwen-Image 2.1, layout JSON for MOSS-Image, nothing for the others"() {
         for (const [preset, ckpt] of [["moss", "anything.safetensors"], ["sd", "MOSS\\moss_image_sft_int8_convrot.safetensors"],
             ["xl", "moss-image-base-bf16.safetensors"]]) {
