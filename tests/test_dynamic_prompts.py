@@ -27,6 +27,7 @@ OBJECT_LAYOUTS = [
     {"canvas_settings": {}, "layers": []},  # Ming-Image
     {"compositional_deconstruction": {"elements": []}},  # Ideogram
     {"subjects_lifecycle": [], "events": [], "video_style": "x"},  # PAN 2
+    {"global_layer": {"description": "x"}, "dynamic_layer": {"timeline_segments": []}},  # MAGI-2
 ]
 
 

@@ -1434,6 +1434,53 @@ html.regional-boxes-locked body {
     background: var(--color-accent, #f97316);
 }
 
+/* ---- MAGI-2: the PAN 2 timeline with shots in place of events, and everyone's action in each ---- */
+
+.regional-boxes-magi2 .regional-boxes-pan2-lane {
+    grid-template-columns: 11em 1fr;
+}
+
+/* a tint of the member's color, so the words read in the light theme and in the dark one */
+.regional-boxes-magi2 .regional-boxes-pan2-seg.action {
+    color: inherit;
+    opacity: 1;
+}
+
+/* in the picture and without an action */
+.regional-boxes-magi2 .regional-boxes-pan2-seg.still {
+    border: 1px dashed var(--color-accent, #f97316);
+    background: transparent;
+    color: var(--color-accent, #f97316);
+    opacity: 1;
+}
+
+/* not in this shot: empty, and a click puts it there */
+.regional-boxes-magi2 .regional-boxes-pan2-seg.away {
+    border: 0;
+    background: transparent;
+}
+
+.regional-boxes-magi2 .regional-boxes-pan2-seg.away:hover {
+    border: 1px dashed var(--border-color-primary, #888);
+}
+
+.regional-boxes-magi2 .regional-boxes-pan2-action.still .regional-boxes-pan2-grow {
+    border-color: var(--color-accent, #f97316);
+}
+
+.regional-boxes-magi2-name {
+    flex: 0 0 12em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.regional-boxes-magi2 .regional-boxes-pan2-subject input.regional-boxes-magi2-place,
+.regional-boxes-magi2 input.regional-boxes-magi2-place {
+    flex: 0 1 14em;
+    width: 14em;
+}
+
 /* ---- MiniMax H3: the PAN 2 timeline with shots in place of events, and the selected shot's parts under it ---- */
 
 .regional-boxes-h3-head:empty {

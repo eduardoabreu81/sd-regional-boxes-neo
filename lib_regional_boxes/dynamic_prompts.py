@@ -12,8 +12,8 @@
 # rebuild the braces as before, and the panel warns); Panchovix's fork for reForge takes a newer one. The library is
 # asked once, by parsing an escaped brace.
 #
-# Only the layouts the panel writes are touched: MOSS-Image, Ming-Image, Ideogram and PAN 2 (a JSON object at the start
-# of the prompt) and FLUX 3 (a JSON list of elements after the caption). Nothing happens with Dynamic Prompts off, with
+# Only the layouts the panel writes are touched: MOSS-Image, Ming-Image, Ideogram, PAN 2 and MAGI-2 (a JSON object at
+# the start of the prompt) and FLUX 3 (a JSON list of elements after the caption). Nothing happens with Dynamic Prompts off, with
 # Jinja templates on, or with delimiters of its own (Settings), whose parsers read the prompt another way.
 # No Forge import: the tests run it as it is.
 
@@ -49,6 +49,7 @@ def _is_object_layout(value) -> bool:
         or isinstance(value.get("layers"), list)  # Ming-Image
         or isinstance(value.get("compositional_deconstruction"), dict)  # Ideogram
         or ("subjects_lifecycle" in value and "events" in value)  # PAN 2
+        or (isinstance(value.get("global_layer"), dict) and isinstance(value.get("dynamic_layer"), dict))  # MAGI-2
     )
 
 

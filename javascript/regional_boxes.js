@@ -14,6 +14,8 @@
 //     boxes from the background to the front, each one's center and size as shares of the picture.
 //   World-state caption (PAN 2): the whole prompt becomes PAN 2's JSON description of a clip; instead of the frame,
 //     a timeline of events, camera moves and the actions of each subject.
+//   Caption of a clip (MAGI-2): the whole prompt becomes Sand AI's JSON caption, global_layer and dynamic_layer; instead
+//     of the frame, a timeline of shots where everyone in the picture has a line for what they do.
 //
 // Only these models: the others tested (Krea 2, Anima) do not follow boxes in any of these forms.
 //
@@ -29,7 +31,7 @@
         ref: "ref",           // box edit: from a reference, src_bbox -> tgt_bbox (move, keep, replace)
         remove: "remove",     // box edit: from a reference, src_bbox -> gone
     };
-    const FORMATS = {auto: "auto", coords: "coords", marks: "marks", moss: "moss", ming: "ming", ideogram: "ideogram", pan2: "pan2", h3: "h3", none: "none"};
+    const FORMATS = {auto: "auto", coords: "coords", marks: "marks", moss: "moss", ming: "ming", ideogram: "ideogram", pan2: "pan2", h3: "h3", magi2: "magi2", none: "none"};
     // the same names and order as PALETTE in lib_regional_boxes/marks.py: the note names the color the box is drawn in
     const PALETTE = [
         ["red", "#ff0000"], ["blue", "#0050ff"], ["green", "#00b400"], ["yellow", "#ffd400"],
@@ -1325,13 +1327,18 @@
 
     // the prompt split into its caption (null when it holds none), the words after it and Forge's tags
     function pan2Parts(prompt) {
+        return captionParts(prompt, isPan2);
+    }
+
+    // the same for any caption that is a JSON object at the start of the prompt; known tells the right one
+    function captionParts(prompt, known) {
         const {text, tags} = splitOuterTags(prompt);
         const outer = uniqueTags(tags);
         if (text.startsWith("{")) {
             const end = objectEnd(text);
             try {
                 const caption = end > 0 ? JSON.parse(text.slice(0, end)) : null;
-                if (isPan2(caption)) {
+                if (known(caption)) {
                     return {caption, tags: outer.filter((t) => !hasTag(text.slice(0, end), t)), rest: text.slice(end).trim()};
                 }
             } catch (e) {
@@ -2044,6 +2051,394 @@
         return out;
     }
 
+    // ---- Caption of a clip (MAGI-2) ----
+    // MAGI-2 makes picture and sound together, from a caption with a fixed form (Sand AI's prompt enhancer,
+    // inference/prompt_enhancement/prompts/t2v.md): global_layer holds what stays the same through the clip, with
+    // everyone and everything in it as <subject 1>, <object 1>..., and dynamic_layer a timeline of segments, the shots,
+    // each with what its subjects do, its camera, its spoken lines and its sounds. It places nothing by coordinates:
+    // where someone is goes in words. The MAGI-2 extension turns the JSON into the text the model reads.
+    //
+    // MAGI-2 moves what the caption says moves: someone in the picture without an action stands still like a statue. So a
+    // shot lists the whole cast, each one in it or not, and checkMagi2 names who has no action.
+    //
+    // The panel: times in tenths of a second (whole numbers). A shot holds its end, the next one starts there.
+    //   model: {scene, style, setting, light, ambience, language, cast, shots, raw}
+    //   cast:  {kind: "subject" | "object", look, place, raw}
+    //   shot:  {end, desc, framing, camera, parts, lines, sounds, raw, span}   parts: one for each of the cast
+    //   part:  {on, action, place, raw, more}   line: {who, start, end, text, delivery, raw}   sound: {at, text, raw}
+    // raw: the caption's own object it was read from, for the fields the panel does not show; more: further entries of the
+    // same subject in the shot; span: the shot's times in the caption, which the times inside raw belong to.
+
+    const MAGI2_FPS = 12.5;
+    const MAGI2_FRAMES = 125;
+    const MAGI2_MOVES = ["static camera", "slow push in", "slow pull out", "pan left", "pan right", "tilt up", "tilt down",
+        "tracking shot from the side", "camera follows from behind", "orbit around them", "crane up", "handheld, slight shake"];
+    const MAGI2_FRAMINGS = ["wide shot", "full shot", "medium shot", "close-up", "extreme close-up", "low angle", "high angle",
+        "over the shoulder", "seen from the side"];
+    const MAGI2_ID = /<(subject|object) (\d+)>/g;
+    // the lists of a segment with times of their own that the panel does not show
+    const MAGI2_TIMED = ["text_render", "causal_events"];
+
+    // the clip's length in tenths of a second, from Forge's Frames and the MAGI-2 panel's FPS
+    function magi2Duration(frames, fps) {
+        return Math.max(1, Math.round(Number(frames) / (Number(fps) || MAGI2_FPS) * 10));
+    }
+
+    // the ratio the caption names for a picture of w x h: the nearest of the usual ones
+    function magi2Aspect(w, h) {
+        const far = ([a, b]) => Math.abs(Math.log((w / h) / (a / b)));
+        return [[16, 9], [9, 16], [1, 1], [4, 3], [3, 4], [3, 2], [2, 3], [21, 9]].reduce((best, r) => (far(r) < far(best) ? r : best)).join(":");
+    }
+
+    // 75 -> "00:07.5"
+    function magi2Time(tenths) {
+        const t = Math.max(0, Math.round(tenths));
+        return `${String(Math.floor(t / 600)).padStart(2, "0")}:${String(Math.floor(t / 10) % 60).padStart(2, "0")}.${t % 10}`;
+    }
+
+    function magi2Range(a, b) {
+        return `${magi2Time(a)}-${magi2Time(b)}`;
+    }
+
+    // the times in "00:04.0-00:07.5" or "00:04.0", in tenths; null without one
+    function parseMagi2Range(text) {
+        const found = [...String(text || "").matchAll(/(\d{1,2}):(\d{2}(?:\.\d+)?)/g)].map((m) => Math.round((Number(m[1]) * 60 + Number(m[2])) * 10));
+        return found.length ? [found[0], found.length > 1 ? found[1] : found[0]] : null;
+    }
+
+    function magi2Part(on = true) {
+        return {on, action: "", place: "", raw: null, more: []};
+    }
+
+    function magi2Shot(end, cast) {
+        return {end, desc: "", framing: "", camera: "", parts: Array.from({length: cast}, () => magi2Part()), lines: [], sounds: [], raw: null, span: null};
+    }
+
+    function newMagi2(duration) {
+        return {scene: "", style: "", setting: "", light: "", ambience: "", language: "", cast: [], shots: [magi2Shot(duration, 0)], raw: null};
+    }
+
+    function magi2Start(model, k) {
+        return k > 0 ? model.shots[k - 1].end : 0;
+    }
+
+    // <subject 1>, <object 1>, <subject 2>: each kind counted by itself, in the order of the cast
+    function magi2Id(model, i) {
+        const kind = model.cast[i].kind;
+        return `<${kind} ${model.cast.slice(0, i + 1).filter((c) => c.kind === kind).length}>`;
+    }
+
+    function isMagi2(o) {
+        const object = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+        return object(o) && object(o.global_layer) && object(o.dynamic_layer) && Array.isArray(o.dynamic_layer.timeline_segments);
+    }
+
+    // the prompt split into its caption (null when it holds none), the words after it and Forge's tags
+    function magi2Parts(prompt) {
+        return captionParts(prompt, isMagi2);
+    }
+
+    function parseMagi2(prompt) {
+        return magi2Parts(prompt).caption;
+    }
+
+    function magi2Extra(prompt) {
+        const parts = magi2Parts(prompt);
+        return [parts.rest, parts.tags.join(" ")].filter(Boolean).join(" ");
+    }
+
+    function cloned(value) {
+        return value === undefined || value === null ? value : JSON.parse(JSON.stringify(value));
+    }
+
+    // object[path] = value, the objects on the way made as needed. Nothing is made for an empty value, and a field that
+    // has the same words already stays as it is written
+    function setWords(object, path, value) {
+        const keys = path.split("."), last = keys.pop();
+        let at = object;
+        for (const key of keys) {
+            if (!at[key] || typeof at[key] !== "object") {
+                if (!value) return;
+                at[key] = {};
+            }
+            at = at[key];
+        }
+        if (value ? trimmed(at[last]) !== value : trimmed(at[last])) at[last] = value;
+    }
+
+    function wordsAt(object, path) {
+        const value = path.split(".").reduce((o, key) => (o && typeof o === "object" ? o[key] : undefined), object);
+        return typeof value === "string" ? value.trim() : "";
+    }
+
+    // the times inside a part of the caption the panel does not show, moved with their shot
+    function moveTimes(value, from, to) {
+        if (!from || !to || (from[0] === to[0] && from[1] === to[1])) return value;
+        const scale = (to[1] - to[0]) / Math.max(1, from[1] - from[0]);
+        const move = (t) => Math.max(to[0], Math.min(to[1], Math.round(to[0] + (t - from[0]) * scale)));
+        const walk = (v, key) => {
+            if (Array.isArray(v)) return v.map((x) => walk(x, key));
+            if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x, k)]));
+            const times = typeof v === "string" && /^timestamp/.test(key || "") ? parseMagi2Range(v) : null;
+            return !times ? v : /-/.test(v) ? magi2Range(move(times[0]), move(times[1])) : magi2Time(move(times[0]));
+        };
+        return walk(value);
+    }
+
+    const MAGI2_FIELDS = [["scene", "description"], ["style", "aesthetics.style"], ["ambience", "audio_baseline.ambience"],
+        ["language", "audio_baseline.dialogue.language"], ["light", "lighting_baseline.conditions"], ["setting", "environment_baseline.background_setting"]];
+
+    function magi2Segment(model, k) {
+        const shot = model.shots[k], span = [magi2Start(model, k), shot.end], range = magi2Range(...span);
+        const out = cloned(shot.raw) || {};
+        for (const key of MAGI2_TIMED) if (out[key]) out[key] = moveTimes(out[key], shot.span, span);
+        if (out.audio?.ambience_deltas) out.audio.ambience_deltas = moveTimes(out.audio.ambience_deltas, shot.span, span);
+        out.segment_basic_info = {timestamp_range: range, ...(out.segment_basic_info || {})};
+        out.segment_basic_info.timestamp_range = range;
+        setWords(out, "segment_basic_info.segment_description", trimmed(shot.desc));
+        setWords(out, "segment_basic_info.camera_delta.composition", trimmed(shot.framing));
+        setWords(out, "segment_basic_info.camera_delta.camera_movement.type", trimmed(shot.camera));
+        const lists = {object: [], subject: []};
+        model.cast.forEach((member, i) => {
+            const part = shot.parts[i];
+            if (!part.on) return;
+            const kind = member.kind, action = kind === "subject" ? "action.primary_action" : "dynamic_state.state_change";
+            const entry = {[`${kind}_id`]: "", timestamp: range, [`number_of_${kind}s`]: 1, ...moveTimes(cloned(part.raw) || {}, shot.span, span)};
+            entry[`${kind}_id`] = magi2Id(model, i);
+            setWords(entry, "spatial_position.location", trimmed(part.place));
+            setWords(entry, action, trimmed(part.action));
+            lists[kind].push(entry, ...part.more.map((m) => ({...moveTimes(cloned(m), shot.span, span), [`${kind}_id`]: magi2Id(model, i)})));
+        });
+        for (const [key, list] of [["objects", lists.object], ["alive_subjects", lists.subject]]) if (list.length || out[key]) out[key] = list;
+        const lines = shot.lines.filter((l) => model.cast[l.who]).map((l) => {
+            const line = {timestamp: "", speaker: "", text: "", ...(cloned(l.raw) || {})};
+            Object.assign(line, {timestamp: magi2Range(l.start, l.end), speaker: magi2Id(model, l.who), text: trimmed(l.text)});
+            setWords(line, "delivery", trimmed(l.delivery));
+            return line;
+        });
+        const sounds = shot.sounds.map((s) => ({timestamp: "", sound_description: "", ...(cloned(s.raw) || {}), ...{timestamp: magi2Time(s.at), sound_description: trimmed(s.text)}}));
+        if (lines.length || sounds.length || out.audio) {
+            out.audio = out.audio || {};
+            if (lines.length || out.audio.dialogue_lines) out.audio.dialogue_lines = lines;
+            if (sounds.length || out.audio.special_audio_events) out.audio.special_audio_events = sounds;
+        }
+        return out;
+    }
+
+    // the caption as an object. aspect: "16:9", or nothing to leave it as it is
+    function magi2Object(model, aspect) {
+        const caption = cloned(model.raw) || {};
+        const global = caption.global_layer || {};
+        for (const [key, path] of MAGI2_FIELDS) setWords(global, path, trimmed(model[key]));
+        const statics = {object: [], subject: []};
+        model.cast.forEach((member, i) => {
+            const entry = {[`${member.kind}_id`]: "", ...(cloned(member.raw) || {})};
+            entry[`${member.kind}_id`] = magi2Id(model, i);
+            setWords(entry, "description", trimmed(member.look));
+            setWords(entry, "position", trimmed(member.place));
+            statics[member.kind].push(entry);
+        });
+        for (const [key, list] of [["objects_static", statics.object], ["alive_subjects_static", statics.subject]]) if (list.length || global[key]) global[key] = list;
+        const speakers = [...new Set(model.shots.flatMap((s) => s.lines).map((l) => l.who).filter((i) => model.cast[i]))].sort((a, b) => a - b);
+        if (speakers.length || global.audio_baseline?.dialogue?.speaker_tags) {
+            global.audio_baseline = global.audio_baseline || {};
+            global.audio_baseline.dialogue = {...(global.audio_baseline.dialogue || {}), speaker_tags: speakers.map((i) => magi2Id(model, i))};
+        }
+        global.video_metadata = {...(global.video_metadata || {}), duration: model.shots[model.shots.length - 1].end / 10};
+        if (aspect) global.video_metadata.aspect_ratio = aspect;
+        return {...caption, global_layer: global, dynamic_layer: {...(caption.dynamic_layer || {}), timeline_segments: model.shots.map((s, k) => magi2Segment(model, k))}};
+    }
+
+    function buildMagi2(model, aspect) {
+        return JSON.stringify(magi2Object(model, aspect));
+    }
+
+    // the panel's model from the caption in the prompt; null when it holds none
+    function readMagi2(prompt) {
+        const caption = parseMagi2(prompt);
+        if (!caption) return null;
+        const global = caption.global_layer, list = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === "object" && !Array.isArray(x)) : []);
+        const model = {cast: [], shots: [], raw: cloned(caption)};
+        for (const [key, path] of MAGI2_FIELDS) model[key] = wordsAt(global, path);
+        const known = new Map();
+        const meet = (kind, id, raw) => {
+            const name = trimmed(id);
+            if (!known.has(name)) {
+                known.set(name, model.cast.length);
+                model.cast.push({kind, look: wordsAt(raw, "description"), place: wordsAt(raw, "position"), raw: cloned(raw)});
+            }
+            return known.get(name);
+        };
+        for (const s of list(global.alive_subjects_static)) meet("subject", s.subject_id, s);
+        for (const o of list(global.objects_static)) meet("object", o.object_id, o);
+        const segments = list(caption.dynamic_layer.timeline_segments).map((s) => [s, parseMagi2Range(s.segment_basic_info?.timestamp_range)])
+            .filter(([, range]) => range && range[1] > range[0]).sort((a, b) => a[1][0] - b[1][0]);
+        // someone who shows up in a shot without being introduced belongs to the cast too
+        for (const [s] of segments) {
+            for (const e of list(s.alive_subjects)) meet("subject", e.subject_id, null);
+            for (const e of list(s.objects)) meet("object", e.object_id, null);
+            for (const l of list(s.audio?.dialogue_lines)) if (/^<object /.test(trimmed(l.speaker))) meet("object", l.speaker, null); else meet("subject", l.speaker, null);
+        }
+        segments.forEach(([s, range]) => {
+            const shot = {...magi2Shot(range[1], 0), desc: wordsAt(s, "segment_basic_info.segment_description"), framing: wordsAt(s, "segment_basic_info.camera_delta.composition"),
+                camera: wordsAt(s, "segment_basic_info.camera_delta.camera_movement.type"), raw: cloned(s), span: range};
+            shot.parts = model.cast.map(() => magi2Part(false));
+            for (const [kind, entries, action] of [["subject", s.alive_subjects, "action.primary_action"], ["object", s.objects, "dynamic_state.state_change"]]) {
+                for (const e of list(entries)) {
+                    const part = shot.parts[known.get(trimmed(e[`${kind}_id`]))];
+                    if (part.on) part.more.push(cloned(e));
+                    else Object.assign(part, {on: true, action: wordsAt(e, action), place: wordsAt(e, "spatial_position.location"), raw: cloned(e)});
+                }
+            }
+            for (const l of list(s.audio?.dialogue_lines)) {
+                const [a, b] = parseMagi2Range(l.timestamp) || range;
+                shot.lines.push({who: known.get(trimmed(l.speaker)), start: a, end: Math.max(a + 1, b), text: wordsAt(l, "text"), delivery: wordsAt(l, "delivery"), raw: cloned(l)});
+            }
+            for (const e of list(s.audio?.special_audio_events)) shot.sounds.push({at: (parseMagi2Range(e.timestamp) || range)[0], text: wordsAt(e, "sound_description"), raw: cloned(e)});
+            model.shots.push(shot);
+        });
+        if (!model.shots.length) model.shots.push(magi2Shot(Math.max(1, Math.round((Number(global.video_metadata?.duration) || 10) * 10)), model.cast.length));
+        // the raw parts live in the cast and the shots from here on
+        delete model.raw.global_layer.alive_subjects_static;
+        delete model.raw.global_layer.objects_static;
+        delete model.raw.dynamic_layer.timeline_segments;
+        return model;
+    }
+
+    // the clip fitted to duration tenths: every time keeps its share, and lines and sounds stay inside their shot
+    function fitMagi2(model, duration) {
+        const old = model.shots[model.shots.length - 1].end || duration, n = model.shots.length;
+        if (old === duration) return model;
+        const scale = (t) => Math.round(t * duration / old);
+        let start = 0;
+        const shots = model.shots.map((s, k) => {
+            const from = start, end = k === n - 1 ? duration : Math.min(Math.max(scale(s.end), from + 1), duration - (n - 1 - k));
+            start = end;
+            return {...s, end, lines: s.lines.map((l) => {
+                const a = Math.min(Math.max(scale(l.start), from), end - 1);
+                return {...l, start: a, end: Math.min(Math.max(scale(l.end), a + 1), end)};
+            }), sounds: s.sounds.map((x) => ({...x, at: Math.min(Math.max(scale(x.at), from), end)}))};
+        });
+        return {...model, shots};
+    }
+
+    // ---- changes to the clip ----
+
+    // every <subject N> in the words of the model follows its member: before and after are the IDs by member (null: gone)
+    function renameMagi2(model, before, after) {
+        const names = new Map(before.map((id, i) => [id, after[i]]).filter(([a, b]) => b && a !== b));
+        if (!names.size) return model;
+        const walk = (v) => (typeof v === "string" ? v.replace(MAGI2_ID, (id) => names.get(id) || id)
+            : Array.isArray(v) ? v.map(walk) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)])) : v);
+        return walk(model);
+    }
+
+    function magi2Ids(model) {
+        return model.cast.map((c, i) => magi2Id(model, i));
+    }
+
+    function addMagi2Member(model, kind) {
+        model.cast.push({kind, look: "", place: "", raw: null});
+        for (const shot of model.shots) shot.parts.push(magi2Part());
+        return model;
+    }
+
+    function removeMagi2Member(model, i) {
+        const before = magi2Ids(model);
+        const next = {...model, cast: model.cast.filter((c, j) => j !== i), shots: model.shots.map((s) => ({...s, parts: s.parts.filter((p, j) => j !== i),
+            lines: s.lines.filter((l) => l.who !== i).map((l) => ({...l, who: l.who > i ? l.who - 1 : l.who}))}))};
+        const after = magi2Ids(next);
+        after.splice(i, 0, null);
+        return renameMagi2(next, before, after);
+    }
+
+    function setMagi2Kind(model, i, kind) {
+        const before = magi2Ids(model);
+        // what the other kind's entries say stays in the words the panel shows; the rest of their fields has another form
+        const next = {...model, cast: model.cast.map((c, j) => (j === i ? {...c, kind, raw: null} : c)),
+            shots: model.shots.map((s) => ({...s, parts: s.parts.map((p, j) => (j === i ? {...p, raw: null, more: []} : p))}))};
+        return renameMagi2(next, before, magi2Ids(next));
+    }
+
+    // two shots of one, at its middle: the second shows the same people, who need something to do there
+    function splitMagi2(model, k) {
+        const s = model.shots[k], from = magi2Start(model, k), mid = Math.round((from + s.end) / 2);
+        const second = {...magi2Shot(s.end, 0), parts: s.parts.map((p) => ({...magi2Part(p.on), place: p.place})), lines: s.lines.filter((l) => l.start >= mid),
+            sounds: s.sounds.filter((x) => x.at >= mid)};
+        const first = {...s, end: mid, lines: s.lines.filter((l) => l.start < mid).map((l) => ({...l, end: Math.min(l.end, mid)})), sounds: s.sounds.filter((x) => x.at < mid)};
+        model.shots.splice(k, 1, first, second);
+        return model;
+    }
+
+    function mergeMagi2(model, k) {
+        const [a, b] = [model.shots[k], model.shots[k + 1]], both = (x, y) => [trimmed(x), trimmed(y)].filter(Boolean).join(" ");
+        const parts = a.parts.map((p, i) => {
+            const q = b.parts[i];
+            return !p.on ? q : !q.on ? p : {...p, action: both(p.action, q.action), place: p.place || q.place};
+        });
+        model.shots.splice(k, 2, {...a, end: b.end, desc: both(a.desc, b.desc), parts, lines: [...a.lines, ...b.lines], sounds: [...a.sounds, ...b.sounds]});
+        return model;
+    }
+
+    function deleteMagi2(model, k) {
+        if (k > 0) model.shots[k - 1].end = model.shots[k].end;
+        model.shots.splice(k, 1);
+        return model;
+    }
+
+    // the line between shot k and the next one, moved to t: what is inside them stays inside
+    function cutMagi2(model, k, t) {
+        const a = model.shots[k], b = model.shots[k + 1];
+        const end = a.end = Math.max(magi2Start(model, k) + 1, Math.min(b.end - 1, t));
+        for (const l of a.lines) { l.start = Math.min(l.start, end - 1); l.end = Math.min(l.end, end); }
+        for (const x of a.sounds) x.at = Math.min(x.at, end);
+        for (const l of b.lines) { l.start = Math.max(l.start, end); l.end = Math.max(l.end, l.start + 1); }
+        for (const x of b.sounds) x.at = Math.max(x.at, end);
+        return model;
+    }
+
+    // what the caption lacks for a good clip, one line each
+    function checkMagi2(model) {
+        const out = [];
+        if (!trimmed(model.scene)) out.push("Scene is empty.");
+        model.cast.forEach((c, i) => {
+            if (!trimmed(c.look)) out.push(`${magi2Id(model, i)} has no description.`);
+            if (!model.shots.some((s) => s.parts[i].on)) out.push(`${magi2Id(model, i)} is in no shot.`);
+        });
+        model.shots.forEach((s, k) => {
+            const name = `Shot ${k + 1}`;
+            if (!trimmed(s.desc)) out.push(`${name} does not say what we see.`);
+            const still = model.cast.map((c, i) => i).filter((i) => model.cast[i].kind === "subject" && s.parts[i].on && !trimmed(s.parts[i].action));
+            if (still.length) out.push(`${name}: ${still.map((i) => magi2Id(model, i)).join(" and ")} ${still.length > 1 ? "have" : "has"} no action and will stand still like a statue.`);
+            for (const l of s.lines) {
+                if (!trimmed(l.text)) out.push(`${name} has a spoken line without words.`);
+                else if (!s.parts[l.who]?.on) out.push(`${name}: ${magi2Id(model, l.who)} speaks and is not in the shot.`);
+            }
+            if (s.sounds.some((x) => !trimmed(x.text))) out.push(`${name} has a sound without words.`);
+        });
+        const ids = new Set(magi2Ids(model));
+        const strangers = new Set((JSON.stringify([model.scene, model.setting, model.shots.map((s) => [s.desc, s.parts.filter((p) => p.on).map((p) => p.action)])]).match(MAGI2_ID) || []).filter((id) => !ids.has(id)));
+        if (strangers.size) out.push(`${[...strangers].join(" and ")} ${strangers.size > 1 ? "are" : "is"} named and not in the list of who is in it.`);
+        return out;
+    }
+
+    // the prompt with the caption, then options.extra (else what followed it already) and the tags the extra lacks
+    function writeMagi2(prompt, model, options) {
+        const parts = magi2Parts(prompt);
+        if (options && typeof options.extra === "string") {
+            const extra = options.extra.trim();
+            Object.assign(parts, {rest: extra, tags: tagsToKeep(parts.tags, extra, options.seenExtra)});
+        } else if (!parts.caption) {
+            parts.rest = "";
+        }
+        return joinMoss(buildMagi2(model, options?.aspect), parts);
+    }
+
+    // a MAGI-2 checkpoint: its own names, and the EntroPack ones, which do not say MAGI-2
+    function isMagi2Model(preset, checkpoint) {
+        return preset === "magi2" || /(?<![a-z])magi[\s_.-]?2(?!\d)|(?:^|[\\/])entropack[\s_.-]?\d/i.test(String(checkpoint || ""));
+    }
+
     // a MiniMax H3 checkpoint that makes videos: not MiniMax-H3-Image nor P-H3-Image, which only make still pictures
     function isH3Video(preset, checkpoint) {
         const name = String(checkpoint || "");
@@ -2082,7 +2477,7 @@
     // nothing for the other models. preset is the UI preset's architecture (presetArch), not its name. cloud is the
     // tab's entry of window.sdCloudApi ({active, endpoint}): while the Cloud API generates, its model decides
     function resolveFormat(choice, preset, checkpoint, cloud) {
-        if ([FORMATS.coords, FORMATS.marks, FORMATS.moss, FORMATS.ming, FORMATS.ideogram, FORMATS.pan2, FORMATS.h3].includes(choice)) return choice;
+        if ([FORMATS.coords, FORMATS.marks, FORMATS.moss, FORMATS.ming, FORMATS.ideogram, FORMATS.pan2, FORMATS.h3, FORMATS.magi2].includes(choice)) return choice;
         if (cloud && cloud.active) return cloudFormat(cloud.endpoint);
         const loaded = `${preset || ""} ${checkpoint || ""}`;
         if (preset === "pan2" || /(?<![a-z])pan[\s_.-]?2(?!\d)/i.test(checkpoint || "")) return FORMATS.pan2;
@@ -2093,6 +2488,7 @@
         // "ming" as a word of its own: not the one in "streaming" or "warming"
         if (preset === "ming" || /(?<![a-z])ming(?![a-z])/i.test(checkpoint || "")) return FORMATS.ming;
         if (isH3Video(preset, checkpoint)) return FORMATS.h3;
+        if (isMagi2Model(preset, checkpoint)) return FORMATS.magi2;
         return FORMATS.none;
     }
 
@@ -2110,6 +2506,9 @@
         H3_MOVES, H3_CUTS, h3Duration, h3Stamp, parseH3Stamp, h3Seconds, h3PartText, h3Parse, h3Parts, h3Speakers, h3SpeakersOf, h3Known, newH3, readH3, buildH3,
         h3Extra, h3Scene, writeH3, h3Length, fitH3, copyH3, h3SpeechTime, layoutH3, tidyH3, splitH3, mergeH3, deleteH3, moveH3, h3Lead, speakerH3, checkH3,
         saveH3, restoreH3,
+        MAGI2_MOVES, MAGI2_FRAMINGS, magi2Duration, magi2Aspect, magi2Time, magi2Range, parseMagi2Range, newMagi2, magi2Id, magi2Object, buildMagi2, parseMagi2,
+        magi2Parts, magi2Extra, readMagi2, fitMagi2, addMagi2Member, removeMagi2Member, setMagi2Kind, splitMagi2, mergeMagi2, deleteMagi2, cutMagi2,
+        checkMagi2, writeMagi2,
         presetArch, resolveFormat, cloudFormat, CLOUD_FORMATS};
     if (typeof module !== "undefined" && module.exports) {
         module.exports = api;
@@ -2159,7 +2558,7 @@
     const FORMAT_LABELS = {auto: "Auto (by the loaded model or the Cloud API model)", coords: "FLUX 3 Image Klein (coordinates in the prompt)", marks: "Qwen-Image 2.1 (marks on the picture)",
         moss: "MOSS-Image (layout JSON in the prompt)", ming: "Ming-Image (layers JSON in the prompt)",
         ideogram: "Ideogram 4 / 4.6 (JSON caption in the prompt)", pan2: "PAN 2 (timeline of the clip in the prompt)",
-        h3: "MiniMax H3 video (timeline of the shots in the prompt)"};
+        h3: "MiniMax H3 video (timeline of the shots in the prompt)", magi2: "MAGI-2 (timeline of the shots in the prompt)"};
 
     function el(tag, attrs, ...children) {
         const node = document.createElement(tag);
@@ -3596,6 +3995,370 @@
         return {node, render, fit, write, read, clear, warnings, forgetNote, blocked: () => st.reference, undo: () => step(true), redo: () => step(false), history};
     }
 
+    // ---- the MAGI-2 editor: the scene, who and what is in it, a timeline of shots and the selected shot, where everyone
+    // in the picture has a line for what they do. Laid out as the PAN 2 editor ----
+    // ctx: as PAN 2's, with aspect() the picture's proportions ("16:9") and tab, for the lists of suggestions
+
+    function createMagi2Editor(ctx) {
+        // written: the caption the panel last wrote or read; note, extra, extraEdited, seenExtra: as in the PAN 2 editor
+        // built: the panel's own caption at that moment, to tell when the panel has changed since; line: the spoken line
+        // selected in the shot
+        const st = {model: newMagi2(ctx.duration() || magi2Duration(MAGI2_FRAMES)), selected: 0, line: -1, written: null, built: null, note: "", extra: "", extraEdited: false};
+        const node = el("div", {class: "regional-boxes-pan2 regional-boxes-magi2"});
+        let held = null, track = null, timelineNode = null;
+
+        const D = () => st.model.shots[st.model.shots.length - 1].end;
+        // without a MAGI-2 checkpoint Frames is a Batch Size of 1 and says nothing of the clip: the timeline stays as it is
+        const length = () => ctx.duration() || D();
+        const startOf = (k) => magi2Start(st.model, k);
+        const color = (i) => PALETTE[i % PALETTE.length][1];
+        const seconds = (t) => `${t / 10} s`;
+        const nameOf = (i) => `${magi2Id(st.model, i).slice(1, -1)}${st.model.cast[i].look ? ` · ${trimmed(st.model.cast[i].look).slice(0, 28)}` : ""}`;
+        const button = (text, title, onclick, disabled = false) => el("button", {class: "secondary gradio-button", title, disabled, onclick}, text);
+
+        function suggestions(id, values) {
+            return el("datalist", {id: `regional_boxes_${ctx.tab}_${id}`}, ...values.map((v) => el("option", {value: v})));
+        }
+
+        // a field bound to target[key]
+        function bound(target, key, attrs, after) {
+            const area = attrs.rows;
+            const input = el(area ? "textarea" : "input", {type: area ? undefined : "text", ...attrs, class: `regional-boxes-pan2-input ${attrs.class || ""}`.trim(),
+                oninput: (ev) => { target[key] = ev.target.value; after?.(ev.target.value); ctx.changed(); }});
+            input.value = target[key] || "";
+            return input;
+        }
+
+        function field(label, input, wide = false) {
+            return el("label", {class: `regional-boxes-pan2-field${wide ? " wide" : ""}`}, el("span", {}, label), input);
+        }
+
+        function changed(model) {
+            if (model) st.model = model;
+            render();
+            ctx.changed();
+        }
+
+        function render() {
+            st.selected = Math.max(0, Math.min(st.selected, st.model.shots.length - 1));
+            timelineNode = timeline();
+            node.replaceChildren(fields(), cast(), timelineNode, shotEditor(), suggestions("magi2_moves", MAGI2_MOVES), suggestions("magi2_framings", MAGI2_FRAMINGS));
+        }
+
+        // the lanes alone, while a field of the shot is typed into
+        function redraw() {
+            const next = timeline();
+            timelineNode.replaceWith(next);
+            timelineNode = next;
+        }
+
+        // ---- the scene: what stays the same through the clip ----
+        function fields() {
+            const m = st.model;
+            const extra = el("input", {type: "text", class: "regional-boxes-pan2-input regional-boxes-ac", placeholder: "<lora:...> tags, after the caption",
+                title: "Written after the caption, outside it: LoRA tags. Any words here reach the model too.",
+                oninput: (ev) => { st.extra = ev.target.value; st.extraEdited = true; }});
+            extra.value = st.extra;
+            const addLora = loraButton(ctx.lora, extra, (v) => { extra.value = st.extra = v; st.extraEdited = true; },
+                "Add a LoRA from Forge's Lora tab, with its weight and trigger words");
+            return el("div", {class: "regional-boxes-pan2-fields"},
+                field("Scene", bound(m, "scene", {rows: "2", title: "global_layer.description",
+                    placeholder: "The whole clip in two or three sentences: who, where, what happens and how it ends"}), true),
+                field("Style", bound(m, "style", {placeholder: "3D animated comedy, expressive faces", title: "aesthetics.style"})),
+                field("Place", bound(m, "setting", {placeholder: "a crowded pirate cabin, rain on the windows", title: "environment_baseline.background_setting"})),
+                field("Light", bound(m, "light", {placeholder: "warm swinging oil lamps", title: "lighting_baseline.conditions"})),
+                field("Background sound", bound(m, "ambience", {placeholder: "rain, creaking wood, a cheering crew", title: "audio_baseline.ambience"})),
+                field("Language spoken", bound(m, "language", {placeholder: "English", title: "audio_baseline.dialogue.language"})),
+                el("label", {class: "regional-boxes-pan2-field"}, el("span", {}, "Additional prompt"),
+                    el("span", {class: "regional-boxes-with-lora"}, suggesting(extra), addLora)));
+        }
+
+        // ---- who and what is in it ----
+        function cast() {
+            const rows = st.model.cast.map((c, i) => {
+                const swatch = el("span", {class: "regional-boxes-swatch"});
+                swatch.style.background = color(i);
+                const kind = el("select", {title: "Someone who acts, or a thing", onchange: (ev) => changed(setMagi2Kind(st.model, i, ev.target.value))},
+                    el("option", {value: "subject"}, "someone"), el("option", {value: "object"}, "a thing"));
+                kind.value = c.kind;
+                return el("div", {class: "regional-boxes-pan2-subject"}, swatch, el("code", {title: "Its name in the texts: write it as it is"}, magi2Id(st.model, i)), kind,
+                    bound(c, "look", {class: "regional-boxes-pan2-grow", title: "description: how it looks, the same through the clip",
+                        placeholder: c.kind === "subject" ? "how they look: a tiny old woman in a red pirate coat, or @Image1" : "how it looks: a dented wooden barrel, or @Image2"}, redraw),
+                    bound(c, "place", {class: "regional-boxes-magi2-place", placeholder: "where: left, facing right", title: "position: the side of the picture, and where they look"}),
+                    button("✕", "Take it out of the whole clip", () => changed(removeMagi2Member(st.model, i))));
+            });
+            const add = (kind) => { addMagi2Member(st.model, kind); changed(); };
+            return el("div", {class: "regional-boxes-pan2-section"},
+                el("div", {class: "regional-boxes-pan2-heading"}, el("b", {}, "Who and what is in it"),
+                    button("+ Someone", "A person, an animal, a creature", () => add("subject")), button("+ Thing", "Something that matters in the scene", () => add("object"))),
+                ...rows);
+        }
+
+        // ---- the timeline ----
+        function at(ev) {
+            const r = track.getBoundingClientRect();
+            return Math.round(Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)) * D());
+        }
+
+        function place(seg, from, to) {
+            seg.style.left = `${from / D() * 100}%`;
+            seg.style.width = `${(to - from) / D() * 100}%`;
+            return seg;
+        }
+
+        function edge(t, drag, title) {
+            const handle = el("div", {class: "regional-boxes-pan2-edge", title, onpointerdown: (ev) => {
+                if (ev.button !== 0 || !ev.isPrimary) return;
+                ev.preventDefault();
+                ev.stopPropagation();
+                held = drag;
+            }});
+            handle.style.left = `${t / D() * 100}%`;
+            return handle;
+        }
+
+        function segment(cls, title, text, from, to, onpointerdown) {
+            return place(el("div", {class: `regional-boxes-pan2-seg ${cls}`, title, onpointerdown: (ev) => {
+                if (ev.button !== 0 || !ev.isPrimary) return;
+                ev.stopPropagation();
+                onpointerdown();
+            }}, el("span", {}, text)), from, to);
+        }
+
+        function lane(label, member, ...children) {
+            const name = el("div", {class: "regional-boxes-pan2-lane-label", title: label}, label);
+            if (member !== undefined) name.style.borderLeftColor = color(member);
+            const body = el("div", {class: "regional-boxes-pan2-track"}, ...children);
+            return {row: el("div", {class: "regional-boxes-pan2-lane"}, name, body), body};
+        }
+
+        function ruler() {
+            const r = el("div", {class: "regional-boxes-pan2-ruler"}), total = D() / 10, step = total > 20 ? 5 : total > 8 ? 2 : 1;
+            for (let s = 0; s <= total + 1e-9; s += step) {
+                const tick = el("span", {}, `${s}s`);
+                tick.style.left = `${s * 10 / D() * 100}%`;
+                r.append(tick);
+            }
+            return r;
+        }
+
+        function timeline() {
+            const m = st.model;
+            const show = (k, focus = "") => {
+                st.selected = k;
+                st.line = -1;
+                render();
+                if (focus) setTimeout(() => node.querySelector(focus)?.focus(), 0);
+            };
+            const shots = lane("Shots", undefined, ...m.shots.map((s, k) => segment(`event${k === st.selected ? " selected" : ""}`,
+                `Shot ${k + 1}: ${seconds(startOf(k))} to ${seconds(s.end)}`, `${k + 1} ${trimmed(s.desc).slice(0, 60)}`, startOf(k), s.end, () => show(k))),
+            ...m.shots.slice(0, -1).map((s, k) => edge(s.end, {type: "cut", k}, "Drag to move the cut")));
+            track = shots.body;
+            const members = m.cast.map((c, i) => {
+                const segs = m.shots.map((s, k) => {
+                    const part = s.parts[i], action = trimmed(part.action), row = `[data-part="${i}"] input[type=text]`;
+                    if (!part.on) {
+                        return segment("away", `Not in shot ${k + 1}: click to put it there`, "", startOf(k), s.end, () => { part.on = true; show(k, row); ctx.changed(); });
+                    }
+                    const still = !action && c.kind === "subject";
+                    const seg = segment(`action${k === st.selected ? " selected" : ""}${still ? " still" : ""}`, action || (still ? "No action yet: MAGI-2 would leave them standing still" : "In the picture"),
+                        action || (still ? "⚠ does what?" : "·"), startOf(k), s.end, () => show(k, row));
+                    if (!still) seg.style.background = `${color(i)}55`;
+                    return seg;
+                });
+                return lane(nameOf(i), i, ...segs).row;
+            });
+            const lines = m.shots.flatMap((s, k) => s.lines.flatMap((l, j) => {
+                const chosen = k === st.selected && j === st.line;
+                const seg = segment(`speech${chosen ? " selected" : ""}`, `${magi2Id(m, l.who)}: ${trimmed(l.text)}`, trimmed(l.text) || "…", l.start, l.end, () => {
+                    st.selected = k;
+                    st.line = j;
+                    render();
+                });
+                seg.style.background = `${color(l.who)}55`;
+                return chosen ? [seg, edge(l.start, {type: "line", k, j, side: "start"}, "Drag to change when it starts"),
+                    edge(l.end, {type: "line", k, j, side: "end"}, "Drag to change when it ends")] : [seg];
+            }));
+            return el("div", {class: "regional-boxes-pan2-section"},
+                el("div", {class: "regional-boxes-pan2-heading"}, el("b", {}, "Timeline"),
+                    el("span", {}, `${seconds(D())} - drag the lines to move the cuts; click a lane to say what they do in that shot`)),
+                el("div", {class: "regional-boxes-pan2-timeline"},
+                    el("div", {class: "regional-boxes-pan2-lane"}, el("div", {class: "regional-boxes-pan2-lane-label"}), ruler()),
+                    shots.row, ...members, ...(lines.length ? [lane("Speech", undefined, ...lines).row] : [])));
+        }
+
+        window.addEventListener("pointermove", (ev) => {
+            if (!held || !ev.isPrimary || !track) return;
+            if (ev.pointerType === "mouse" && ev.buttons === 0) {  // let go where no pointerup reached us
+                release();
+                return;
+            }
+            const t = at(ev);
+            if (held.type === "cut") cutMagi2(st.model, held.k, t);
+            else {
+                const line = st.model.shots[held.k].lines[held.j];
+                if (held.side === "start") line.start = Math.max(startOf(held.k), Math.min(line.end - 1, t));
+                else line.end = Math.min(st.model.shots[held.k].end, Math.max(line.start + 1, t));
+            }
+            render();
+        });
+        function release() {
+            if (!held) return;
+            held = null;
+            changed();
+        }
+        window.addEventListener("pointerup", release);
+        window.addEventListener("pointercancel", () => { held = null; });
+
+        // ---- the selected shot ----
+        function timeInput(value, title, set) {
+            const input = el("input", {type: "text", inputmode: "decimal", class: "regional-boxes-coord", title, onchange: (ev) => {
+                const v = Math.round(parseFloat(ev.target.value.replace(",", ".")) * 10);
+                if (Number.isFinite(v)) set(v);
+                changed();
+            }});
+            input.value = String(value / 10);
+            return input;
+        }
+
+        function shotEditor() {
+            const m = st.model, k = st.selected, s = m.shots[k], from = startOf(k);
+            const redrawn = (fn) => () => { fn(m, k); st.line = -1; changed(); };
+            const tools = el("div", {class: "regional-boxes-pan2-tools"}, el("b", {}, `Shot ${k + 1}`), el("span", {}, `${seconds(from)} to`),
+                k === m.shots.length - 1 ? el("span", {}, seconds(s.end)) : timeInput(s.end, "Ends at (seconds)", (v) => cutMagi2(m, k, v)),
+                button("Split", "Cut this shot in two at its middle", () => { splitMagi2(m, k); st.selected = k + 1; st.line = -1; changed(); }, s.end - from < 2),
+                button("Merge with next", "Join this shot with the next one", redrawn(mergeMagi2), k === m.shots.length - 1),
+                button("Delete", "Delete this shot; the one before (or after) takes its time", redrawn(deleteMagi2), m.shots.length === 1));
+            const desc = bound(s, "desc", {rows: "2", title: "segment_description",
+                placeholder: "What we see from the start to the end of this shot, and what it leads to"}, redraw);
+
+            const parts = m.cast.map((c, i) => {
+                const part = s.parts[i];
+                const shown = el("input", {type: "checkbox", title: "In the picture in this shot", onchange: (ev) => { part.on = ev.target.checked; changed(); }});
+                shown.checked = part.on;
+                const swatch = el("span", {class: "regional-boxes-swatch"});
+                swatch.style.background = color(i);
+                const row = el("div", {class: "regional-boxes-pan2-action", "data-part": i}, shown, swatch, el("span", {class: "regional-boxes-magi2-name", title: trimmed(c.look)}, nameOf(i)));
+                if (!part.on) return row;
+                const still = () => row.classList.toggle("still", c.kind === "subject" && !trimmed(part.action));
+                const typed = () => { still(); redraw(); };
+                row.append(bound(part, "action", {class: "regional-boxes-pan2-grow", title: c.kind === "subject" ? "primary_action" : "state_change",
+                    placeholder: c.kind === "subject" ? "what they do all through the shot, even far away: keeps shouting, fists shaking" : "what happens to it, or nothing"}, typed),
+                bound(part, "place", {class: "regional-boxes-magi2-place", placeholder: trimmed(c.place) || "where, if it changes", title: "location in this shot"}));
+                still();
+                return row;
+            });
+
+            const lines = s.lines.map((l, j) => {
+                const who = el("select", {title: "Who says it", onchange: (ev) => { l.who = parseInt(ev.target.value, 10); changed(); }},
+                    ...m.cast.map((c, i) => el("option", {value: String(i)}, nameOf(i))));
+                who.value = String(l.who);
+                return el("div", {class: `regional-boxes-pan2-action${j === st.line ? " selected" : ""}`}, who,
+                    timeInput(l.start, "Starts at (seconds)", (v) => { l.start = Math.max(from, Math.min(l.end - 1, v)); }), el("span", {}, "to"),
+                    timeInput(l.end, "Ends at (seconds)", (v) => { l.end = Math.min(s.end, Math.max(l.start + 1, v)); }), el("span", {}, "s"),
+                    bound(l, "text", {class: "regional-boxes-pan2-grow", placeholder: "the exact words", title: "text"}, redraw),
+                    bound(l, "delivery", {class: "regional-boxes-magi2-place", placeholder: "how: tired, whispering", title: "delivery"}),
+                    button("✕", "Delete the line", () => { s.lines.splice(j, 1); st.line = -1; changed(); }));
+            });
+            const speaker = Math.max(0, m.cast.findIndex((c, i) => c.kind === "subject" && s.parts[i].on));
+            const addLine = button("+ Spoken line", m.cast.length ? "Exact words, and when" : "Add someone first", () => {
+                s.lines.push({who: speaker, start: from, end: Math.min(s.end, from + 30), text: "", delivery: "", raw: null});
+                st.line = s.lines.length - 1;
+                changed();
+            }, !m.cast.length);
+            const sounds = s.sounds.map((x, j) => el("div", {class: "regional-boxes-pan2-action"}, el("span", {}, "at"),
+                timeInput(x.at, "When (seconds)", (v) => { x.at = Math.max(from, Math.min(s.end, v)); }), el("span", {}, "s"),
+                bound(x, "text", {class: "regional-boxes-pan2-grow", placeholder: "one loud wooden slam", title: "sound_description"}),
+                button("✕", "Delete the sound", () => { s.sounds.splice(j, 1); changed(); })));
+            const addSound = button("+ Sound", "A sound at a moment of this shot", () => { s.sounds.push({at: from, text: "", raw: null}); changed(); });
+
+            return el("div", {class: "regional-boxes-pan2-section regional-boxes-pan2-event"}, tools,
+                el("div", {class: "regional-boxes-pan2-fields"}, field("What we see", desc, true),
+                    field("Framing", bound(s, "framing", {placeholder: "medium shot", list: `regional_boxes_${ctx.tab}_magi2_framings`, title: "camera_delta.composition"})),
+                    field("Camera", bound(s, "camera", {placeholder: "slow push in", list: `regional_boxes_${ctx.tab}_magi2_moves`, title: "camera_movement.type"}))),
+                ...(parts.length ? [el("div", {class: "regional-boxes-pan2-heading"}, el("b", {}, "What everyone does"),
+                    el("span", {}, "MAGI-2 only moves what the text moves"))] : []), ...parts,
+                el("div", {class: "regional-boxes-pan2-heading"}, el("b", {}, "Voices and sounds"), addLine, addSound), ...lines, ...sounds);
+        }
+
+        // ---- the prompt ----
+
+        // the clip's length changed (Frames, FPS): a caption the panel wrote follows in the prompt
+        function fit() {
+            const duration = length();
+            if (held || D() === duration) return;
+            const before = D(), ta = ctx.prompt();
+            st.model = fitMagi2(st.model, duration);
+            if (ta && st.written !== null && inPrompt(ta) === st.written) {
+                setValue(ta, writeMagi2(ta.value, st.model, {aspect: ctx.aspect()}));
+                Object.assign(st, {written: inPrompt(ta), built: buildMagi2(st.model, ctx.aspect())});
+                st.note = `The caption's times were fitted to the new length: ${seconds(before)} → ${seconds(duration)}.`;
+            }
+            render();
+        }
+
+        // the caption in the prompt as one string, null without one
+        function inPrompt(ta) {
+            const caption = ta && parseMagi2(ta.value);
+            return caption ? JSON.stringify(caption) : null;
+        }
+
+        function write() {
+            const ta = ctx.prompt();
+            if (!ta) return;
+            st.model = fitMagi2(st.model, length());
+            const plain = inPrompt(ta) === null;
+            // a plain prompt and an empty Scene: its words are the scene, and nothing typed is lost
+            if (plain && !trimmed(st.model.scene)) st.model.scene = splitTags(ta.value).text;
+            const extra = st.extraEdited || plain ? st.extra : undefined;
+            setValue(ta, writeMagi2(ta.value, st.model, {extra, seenExtra: st.seenExtra, aspect: ctx.aspect()}));
+            Object.assign(st, {written: inPrompt(ta), built: buildMagi2(st.model, ctx.aspect())});
+            st.extra = st.seenExtra = magi2Extra(ta.value);
+            Object.assign(st, {extraEdited: false, note: ""});
+            render();
+        }
+
+        function read() {
+            const ta = ctx.prompt();
+            if (!ta) return;
+            const model = readMagi2(ta.value);
+            Object.assign(st, {note: "", selected: 0, line: -1, extraEdited: false, written: inPrompt(ta)});
+            if (model) {
+                const before = model.shots[model.shots.length - 1].end, duration = ctx.duration() || before;
+                st.built = buildMagi2(model, ctx.aspect());
+                st.model = fitMagi2(model, duration);
+                if (before !== duration) st.note = `The caption in the prompt was for ${seconds(before)}; its times were fitted to the clip's ${seconds(duration)}. Write to prompt to update it.`;
+            } else {
+                st.model = {...newMagi2(length()), scene: splitTags(ta.value).text};
+            }
+            st.extra = st.seenExtra = magi2Extra(ta.value);
+            render();
+        }
+
+        function clear() {
+            Object.assign(st, {model: newMagi2(length()), selected: 0, line: -1});
+            render();
+        }
+
+        function warnings() {
+            const ta = ctx.prompt(), now = inPrompt(ta), lines = [];
+            if (now !== null && st.written !== null && now !== st.written) {
+                lines.push("⚠ The caption in the prompt was changed by hand since the panel wrote it: Read from prompt to edit it here, or Write to prompt to replace it.");
+            } else if (now !== null && st.written !== null && buildMagi2(st.model, ctx.aspect()) !== st.built) {
+                lines.push("The panel has changes the prompt does not have yet: Write to prompt.");
+            } else if (now === null && ta && splitTags(ta.value).text && trimmed(st.model.scene) && splitTags(ta.value).text !== trimmed(st.model.scene)) {
+                lines.push("The prompt has a text of its own: Write to prompt replaces it, Read from prompt brings it here as the Scene.");
+            }
+            if (st.note && now !== null) lines.push(`✓ ${st.note}`);
+            const problems = checkMagi2(st.model);
+            if (problems.length) lines.push(`Before you generate: ${problems.join(" ")}`);
+            return lines;
+        }
+
+        render();
+        return {node, render, fit, write, read, clear, warnings, forgetNote: () => { st.note = ""; }};
+    }
+
     function initPanel(host) {
         const tab = host.dataset.tab;
         const app = gradioApp();
@@ -3802,9 +4565,22 @@
             remembered: () => showHistory(),
             lora: picker,
         });
-        for (const editor of [pan2, h3]) host.insertBefore(editor.node, frame);
+        // MAGI-2: as PAN 2. How long Frames is depends on the FPS of the MAGI-2 extension's panel
+        const magi2 = createMagi2Editor({
+            prompt,
+            tab,
+            duration: () => {
+                const frames = numberOf(app, `${tab}_batch_size`, MAGI2_FRAMES);
+                return frames < 5 ? null : magi2Duration(frames, app.querySelector(`#${tab}_magi2_fps input:checked`)?.value);
+            },
+            aspect: () => magi2Aspect(numberOf(app, `${tab}_width`, 640), numberOf(app, `${tab}_height`, 352)),
+            changed: () => checkSize(),
+            lora: picker,
+        });
+        const timelines = [pan2, h3, magi2];
+        for (const editor of timelines) host.insertBefore(editor.node, frame);
         // the timeline of the format in use, or undefined: the other formats place boxes on the frame
-        const timeline = (fmt = format()) => ({[FORMATS.pan2]: pan2, [FORMATS.h3]: h3})[fmt];
+        const timeline = (fmt = format()) => ({[FORMATS.pan2]: pan2, [FORMATS.h3]: h3, [FORMATS.magi2]: magi2})[fmt];
 
         // ---- the workspace: the Regional Boxes tab (Settings > Regional Boxes) and full screen. A toolbar over the frame
         // and, beside it, the scene, the boxes one line each, and the selected box with room to describe it. The same
@@ -3856,7 +4632,7 @@
                 barActions.replaceChildren(clearButton, readButton, writeButton, fullButton);
                 sceneSection.body.replaceChildren(sceneRow, mossOptions);
                 boxesSection.body.replaceChildren(list);
-                canvasCol.replaceChildren(warning, pan2.node, h3.node, frame, hint);
+                canvasCol.replaceChildren(warning, ...timelines.map((editor) => editor.node), frame, hint);
                 top.remove();
                 buttons.remove();
                 host.prepend(bar, grid);
@@ -3864,7 +4640,7 @@
                 host.classList.remove("workspace");
                 top.replaceChildren(fullButton, formatText, formatSelect, resolved, ...shown, hideLabel, labelsLabel, guideLabel, snapLabel, pictureLabel, swapButton, mossOptions);
                 buttons.replaceChildren(writeButton, readButton, clearButton, undoButton, redoButton);
-                host.prepend(top, sceneRow, hint, warning, pan2.node, h3.node, frame, list, buttons);
+                host.prepend(top, sceneRow, hint, warning, ...timelines.map((editor) => editor.node), frame, list, buttons);
                 bar.remove();
                 grid.remove();
             }
@@ -4171,7 +4947,7 @@
                 : fmt === FORMATS.coords ? "→ FLUX 3: coordinates" : fmt === FORMATS.marks ? "→ Qwen-Image 2.1: marks"
                     : fmt === FORMATS.moss ? "→ MOSS-Image: layout JSON" : fmt === FORMATS.ming ? "→ Ming-Image: layers JSON"
                         : fmt === FORMATS.ideogram ? "→ Ideogram: JSON caption" : fmt === FORMATS.pan2 ? "→ PAN 2: timeline"
-                            : fmt === FORMATS.h3 ? "→ MiniMax H3: timeline" : videoElsewhere() ? "→ MiniMax H3: in the Video tab" : "→ this model reads no boxes";
+                            : fmt === FORMATS.h3 ? "→ MiniMax H3: timeline" : fmt === FORMATS.magi2 ? "→ MAGI-2: timeline" : videoElsewhere() ? "→ MiniMax H3: in the Video tab" : "→ this model reads no boxes";
             if (state.format === FORMATS.auto && cloud()?.active) resolved.textContent += " (Cloud API model)";
             const timed = !!timeline(fmt);
             const draws = drawsMarks();
@@ -4194,11 +4970,11 @@
             host.classList.toggle("regional-boxes-h3-shown", fmt === FORMATS.h3);
             // the last picture is txt2img's, and not where the marks' picture is shown instead
             lastLabel.style.display = timed || draws || tab === "img2img" ? "none" : "";
-            for (const editor of [pan2, h3]) editor.node.style.display = timeline(fmt) === editor ? "" : "none";
+            for (const editor of timelines) editor.node.style.display = timeline(fmt) === editor ? "" : "none";
             snapLabel.style.display = fmt === FORMATS.h3 ? "none" : "";
             // under the shots, a warning that comes or goes does not move the timeline away from the pointer
-            if (fmt === FORMATS.h3) {
-                if (h3.node.nextSibling !== warning) h3.node.after(warning);
+            if (fmt === FORMATS.h3 || fmt === FORMATS.magi2) {
+                if (timeline(fmt).node.nextSibling !== warning) timeline(fmt).node.after(warning);
             } else if (pan2.node.previousSibling !== warning) pan2.node.before(warning);
             showOpacity();
             readButton.style.display = fmt === FORMATS.coords || fmt === FORMATS.moss || fmt === FORMATS.ming || fmt === FORMATS.ideogram || timed ? "" : "none";
@@ -4206,10 +4982,13 @@
             const armed = state.armed && state.elements[state.armed.i];
             if (fmt === FORMATS.none) {
                 hint.textContent = videoElsewhere() ? "MiniMax H3 makes videos in the Video tab: its timeline of shots is in the Regional Boxes there."
-                    : "Regional Boxes works with FLUX 3 Image Klein, Qwen-Image 2.1, MOSS-Image, Ming-Image, Ideogram, PAN 2 and MiniMax H3: load one of them, or pick its format above.";
+                    : "Regional Boxes works with FLUX 3 Image Klein, Qwen-Image 2.1, MOSS-Image, Ming-Image, Ideogram, PAN 2, MiniMax H3 and MAGI-2: load one of them, or pick its format above.";
             } else if (fmt === FORMATS.h3) {
                 hint.textContent = "Build the clip shot by shot: split the timeline, drag the cuts, and say in each shot what we see, how the camera moves and who speaks. "
                     + "Write to prompt turns it into the text MiniMax H3 was trained on, for the clip's length (Frames); Read from prompt brings any prompt here.";
+            } else if (fmt === FORMATS.magi2) {
+                hint.textContent = "Say who and what is in the clip, cut it into shots on the timeline, and give everyone in each shot something to do: MAGI-2 leaves whoever has no action standing still. "
+                    + "Write to prompt turns it into the caption MAGI-2 was trained on, for the clip's length (Frames and FPS); Read from prompt brings a caption, or a plain prompt as the Scene.";
             } else if (timed) {
                 hint.textContent = "Describe the look and the first frame, add who or what moves under Subjects, then build the clip on the timeline: "
                     + "split it into events and drag the lines between them, pick the camera moves, and drag on a subject's lane to add what it does. "
@@ -4696,7 +5475,7 @@
             return fmt === FORMATS.ideogram && parseIdeogram(text) ? ideogramExtra(text) : null;
         }
 
-        // MiniMax H3's timeline keeps its own steps; PAN 2's has none
+        // MiniMax H3's timeline keeps its own steps; PAN 2's and MAGI-2's have none
         function undo() {
             if (timeline()) {
                 timeline().undo?.();
@@ -5444,7 +6223,8 @@
         setInterval(() => {
             if (!host.offsetParent) return;
             refreshFormat();
-            if (numberOf(app, framesId, 0) !== framesSeen) followFrames();
+            // the FPS of the MAGI-2 panel changes the length too
+            if (numberOf(app, framesId, 0) !== framesSeen || format() === FORMATS.magi2) followFrames();
             // a picture put in or taken out of reForge's Reference 1, or the field gone with the model
             if (format() === FORMATS.marks) showBackground();
             if (tab === "img2img") watchPreview();

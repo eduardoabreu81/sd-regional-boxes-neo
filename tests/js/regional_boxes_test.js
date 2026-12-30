@@ -25,6 +25,8 @@ const H3_PROMPTS = {
 const MING_SEASONS = require("node:fs").readFileSync(path.join(__dirname, "fixtures", "ming_four_seasons_prompt.json"), "utf8")
     .replace(/\r\n/g, "\n").trimEnd();
 const mingBox = (tgt, desc, extra = {}) => ({id: "obj", kind: "place", desc, tgt, src: null, ref: 0, color: 0, relation: "", colors: [], ...extra});
+// every field of Sand AI's schema (MAGI-2, inference/prompt_enhancement/prompts/t2v.md), with a scene of its own
+const MAGI2_CAPTION = JSON.parse(require("node:fs").readFileSync(path.join(__dirname, "fixtures", "magi2_caption.json"), "utf8"));
 const stripBraces = (text) => text.replace(/[{}]/g, "");
 
 const tests = {
@@ -889,6 +891,103 @@ const tests = {
         assert.equal(R.presetArch("toString", {}), "tostring");
         assert.equal(R.presetArch(undefined, archs), "");
         assert.equal(R.presetArch("", archs), "");
+    },
+
+    // ---- caption of a clip (MAGI-2) ----
+    "MAGI-2: a caption with every field reads and writes back as it was"() {
+        const model = R.readMagi2(JSON.stringify(MAGI2_CAPTION));
+        assert.deepEqual(model.cast.map((c) => [c.kind, c.look]), [["subject", "an old luthier with round glasses"], ["subject", "a parrot with a monocle"],
+            ["object", "a red violin with one loose string"]]);
+        assert.deepEqual(model.shots.map((s) => [s.end, s.framing, s.camera]), [[60, "medium shot", "slow push in"], [100, "close-up", "static camera"]]);
+        assert.deepEqual(model.shots[1].parts.map((p) => p.on), [false, true, false]);
+        assert.deepEqual([model.shots[1].lines[0].who, model.shots[1].lines[0].start, model.shots[1].lines[0].end], [1, 70, 95]);
+        const back = R.magi2Object(model);
+        // the two entries of the same subject in a shot come out together
+        const order = (o) => { for (const s of o.dynamic_layer.timeline_segments) s.alive_subjects.sort((a, b) => a.subject_id.localeCompare(b.subject_id)); return o; };
+        assert.deepEqual(back, order(JSON.parse(JSON.stringify(MAGI2_CAPTION))));
+        assert.equal(R.buildMagi2(R.readMagi2(JSON.stringify(back))), JSON.stringify(back));
+        assert.deepEqual(R.checkMagi2(model), []);
+    },
+    "MAGI-2: a clip built on the panel, only with what was filled in"() {
+        const model = R.newMagi2(50);
+        assert.deepEqual(R.checkMagi2(model), ["Scene is empty.", "Shot 1 does not say what we see."]);
+        for (const kind of ["subject", "object", "subject"]) R.addMagi2Member(model, kind);
+        assert.deepEqual(model.cast.map((c, i) => R.magi2Id(model, i)), ["<subject 1>", "<object 1>", "<subject 2>"]);
+        Object.assign(model, {scene: "Two knights duel with baguettes."});
+        Object.assign(model.cast[0], {look: "a tall knight", place: "left, facing right"});
+        model.shots[0].desc = "Wide shot of the duel.";
+        model.shots[0].parts[0].action = "swings his baguette";
+        model.shots[0].parts[1].on = false;
+        model.shots[0].lines.push({who: 0, start: 10, end: 30, text: "En garde!", delivery: "", raw: null});
+        model.shots[0].sounds.push({at: 30, text: "a crunch", raw: null});
+        assert.deepEqual(R.magi2Object(model, "16:9"), {
+            global_layer: {description: "Two knights duel with baguettes.", objects_static: [{object_id: "<object 1>"}],
+                alive_subjects_static: [{subject_id: "<subject 1>", description: "a tall knight", position: "left, facing right"}, {subject_id: "<subject 2>"}],
+                audio_baseline: {dialogue: {speaker_tags: ["<subject 1>"]}}, video_metadata: {duration: 5, aspect_ratio: "16:9"}},
+            dynamic_layer: {timeline_segments: [{segment_basic_info: {timestamp_range: "00:00.0-00:05.0", segment_description: "Wide shot of the duel."},
+                alive_subjects: [{subject_id: "<subject 1>", timestamp: "00:00.0-00:05.0", number_of_subjects: 1, action: {primary_action: "swings his baguette"}},
+                    {subject_id: "<subject 2>", timestamp: "00:00.0-00:05.0", number_of_subjects: 1}],
+                audio: {dialogue_lines: [{timestamp: "00:01.0-00:03.0", speaker: "<subject 1>", text: "En garde!"}],
+                    special_audio_events: [{timestamp: "00:03.0", sound_description: "a crunch"}]}}]},
+        });
+        assert.deepEqual(R.checkMagi2(model), ["<object 1> has no description.", "<object 1> is in no shot.", "<subject 2> has no description.",
+            "Shot 1: <subject 2> has no action and will stand still like a statue."]);
+    },
+    "MAGI-2: the clip's length comes from Frames and the FPS of its panel, and every time follows it"() {
+        assert.deepEqual([R.magi2Duration(125, 12.5), R.magi2Duration(753, 25), R.magi2Duration(65, undefined)], [100, 301, 52]);
+        assert.deepEqual([R.magi2Time(605), R.magi2Range(0, 75), R.parseMagi2Range("00:04.0-01:07.5"), R.parseMagi2Range("no")], ["01:00.5", "00:00.0-00:07.5", [40, 675], null]);
+        assert.deepEqual([[640, 352], [352, 640], [512, 512], [896, 512], [640, 480]].map(([w, h]) => R.magi2Aspect(w, h)), ["16:9", "9:16", "1:1", "16:9", "4:3"]);
+        const half = R.fitMagi2(R.readMagi2(JSON.stringify(MAGI2_CAPTION)), 50), object = R.magi2Object(half), [first, second] = object.dynamic_layer.timeline_segments;
+        assert.equal(object.global_layer.video_metadata.duration, 5);
+        assert.equal(first.segment_basic_info.timestamp_range, "00:00.0-00:03.0");
+        assert.deepEqual(first.alive_subjects.map((e) => e.timestamp), ["00:00.0-00:01.5", "00:01.5-00:03.0", "00:00.0-00:03.0"]);
+        assert.equal(first.causal_events[0].timestamp_range, "00:01.5-00:02.0");
+        assert.equal(first.audio.special_audio_events[0].timestamp, "00:01.5");
+        assert.equal(second.audio.dialogue_lines[0].timestamp, "00:03.5-00:04.8");
+        const short = R.fitMagi2(R.readMagi2(JSON.stringify(MAGI2_CAPTION)), 2);
+        assert.deepEqual(short.shots.map((s) => s.end), [1, 2]);
+    },
+    "MAGI-2: splitting, joining, cutting and deleting shots keeps what is inside them"() {
+        const model = R.readMagi2(JSON.stringify(MAGI2_CAPTION));
+        R.splitMagi2(model, 0);
+        assert.deepEqual(model.shots.map((s) => s.end), [30, 60, 100]);
+        assert.equal(model.shots[1].sounds[0].text, "a sharp twang");
+        assert.deepEqual(model.shots[1].parts.map((p) => [p.on, p.action]), [[true, ""], [true, ""], [true, ""]]);
+        assert.match(R.checkMagi2(model).join(" "), /Shot 2: <subject 1> and <subject 2> have no action/);
+        R.cutMagi2(model, 1, 90);
+        assert.deepEqual([model.shots[1].end, model.shots[2].lines[0].start, model.shots[2].lines[0].end], [90, 90, 95]);
+        R.cutMagi2(model, 1, 10);
+        assert.equal(model.shots[1].end, 31);
+        R.mergeMagi2(model, 0);
+        assert.equal(model.shots[0].parts[0].action, "plays with his eyes closed");
+        R.deleteMagi2(model, 1);
+        assert.deepEqual(model.shots.map((s) => s.end), [100]);
+    },
+    "MAGI-2: the numbers in the text follow who is taken out or changes kind"() {
+        const model = R.readMagi2(JSON.stringify(MAGI2_CAPTION));
+        const without = R.removeMagi2Member(model, 0), text = R.buildMagi2(without);
+        assert.equal(without.cast[0].look, "a parrot with a monocle");
+        assert.equal(without.shots[1].desc, "Close-up of <subject 1>.");
+        assert.equal(without.shots[1].lines[0].who, 0);
+        assert.equal(JSON.parse(text).dynamic_layer.timeline_segments[1].audio.dialogue_lines[0].speaker, "<subject 1>");
+        const things = R.setMagi2Kind(model, 0, "object");
+        assert.deepEqual(things.cast.map((c, i) => R.magi2Id(things, i)), ["<object 1>", "<subject 1>", "<object 2>"]);
+        assert.equal(things.scene, "<object 1> tests a repaired violin while <subject 1> judges every note.");
+    },
+    "MAGI-2: Forge's tags stay after the caption, a plain prompt is read as nothing, and unknown names are pointed out"() {
+        const model = R.readMagi2(JSON.stringify(MAGI2_CAPTION)), json = R.buildMagi2(model);
+        assert.equal(R.writeMagi2("a dog <lora:dmd2:1>", model), `${json} <lora:dmd2:1>`);
+        assert.equal(R.magi2Extra(`${json} <lora:dmd2:1>`), "<lora:dmd2:1>");
+        assert.equal(R.writeMagi2(`${json} grain <lora:dmd2:1>`, model, {extra: "<lora:x:1>"}), `${json} <lora:x:1> <lora:dmd2:1>`);
+        assert.equal(R.readMagi2("Shot 1, 0 to 4 seconds: rain"), null);
+        assert.equal(R.readMagi2(PAN2_DOG), null);
+        model.shots[0].desc = "<subject 7> enters.";
+        assert.deepEqual(R.checkMagi2(model), ["<subject 7> is named and not in the list of who is in it."]);
+    },
+    "MAGI-2: Auto picks it for its checkpoints, the EntroPack ones too, and its preset"() {
+        for (const name of ["magi2_qtip_2bit.safetensors", "MAGI-2\\w4a8.safetensors", "entropack_2b_unified.safetensors"]) assert.equal(R.resolveFormat("auto", "sd", name), "magi2", name);
+        assert.equal(R.resolveFormat("auto", "magi2", "anything.safetensors"), "magi2");
+        for (const name of ["imagi2.safetensors", "magi-1.safetensors", "magi_25.safetensors"]) assert.equal(R.resolveFormat("auto", "sd", name), "none", name);
     },
 
     // ---- shots of a video (MiniMax H3) ----

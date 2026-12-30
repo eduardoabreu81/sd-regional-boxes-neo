@@ -1,0 +1,241 @@
+{
+ "global_layer": {
+  "context": "A tiny violin workshop at night",
+  "description": "<subject 1> tests a repaired violin while <subject 2> judges every note.",
+  "aesthetics": {
+   "style": "warm 3D animated comedy",
+   "contrast": "",
+   "saturation": "rich",
+   "color_scheme": "amber and deep green",
+   "mood_atmosphere": "playful"
+  },
+  "audio_baseline": {
+   "ambience": "clock ticking, wood creaking",
+   "dialogue": {
+    "language": "English",
+    "speaker_tags": [
+     "<subject 2>"
+    ]
+   }
+  },
+  "objects_static": [
+   {
+    "object_id": "<object 1>",
+    "description": "a red violin with one loose string",
+    "shape_and_color": "red",
+    "texture": "varnish",
+    "relative_size": "small",
+    "position": "on the bench",
+    "orientation": "flat"
+   }
+  ],
+  "video_metadata": {
+   "duration": 10.0,
+   "aspect_ratio": "16:9"
+  },
+  "lighting_baseline": {
+   "conditions": "one desk lamp",
+   "direction": "from the left",
+   "shadows": "soft",
+   "source_consistency": "constant"
+  },
+  "environment_baseline": {
+   "background_setting": "shelves of violins"
+  },
+  "alive_subjects_static": [
+   {
+    "subject_id": "<subject 1>",
+    "description": "an old luthier with round glasses",
+    "position": "left, facing right",
+    "orientation": "profile",
+    "visual_attributes": {
+     "gender": "male",
+     "ethnicity": "",
+     "age_group": "seventies",
+     "facial_features": "grey beard",
+     "clothing": "leather apron",
+     "appearance_details": ""
+    }
+   },
+   {
+    "subject_id": "<subject 2>",
+    "description": "a parrot with a monocle",
+    "position": "right, on a perch",
+    "orientation": "facing left",
+    "visual_attributes": {
+     "gender": "",
+     "ethnicity": "",
+     "age_group": "",
+     "facial_features": "",
+     "clothing": "",
+     "appearance_details": ""
+    }
+   }
+  ],
+  "camera_cinematography": {
+   "overall_camera_style": "static",
+   "default_depth_of_field": "moderate"
+  }
+ },
+ "dynamic_layer": {
+  "timeline_segments": [
+   {
+    "segment_basic_info": {
+     "timestamp_range": "00:00.0-00:06.0",
+     "segment_description": "Medium shot: <subject 1> plays and a string snaps.",
+     "active_background": "",
+     "camera_delta": {
+      "focus": "on the violin",
+      "camera_position": "eye level",
+      "composition": "medium shot",
+      "camera_movement": {
+       "type": "slow push in",
+       "direction": "forward",
+       "intensity": "low"
+      }
+     }
+    },
+    "objects": [
+     {
+      "object_id": "<object 1>",
+      "timestamp": "00:00.0-00:06.0",
+      "number_of_objects": 1,
+      "dynamic_state": {
+       "state_change": "a string snaps",
+       "motion_detail": ""
+      },
+      "spatial_position": {
+       "location": "under his chin",
+       "relative_size": "",
+       "orientation": ""
+      }
+     }
+    ],
+    "alive_subjects": [
+     {
+      "subject_id": "<subject 1>",
+      "timestamp": "00:00.0-00:03.0",
+      "number_of_subjects": 1,
+      "spatial_position": {
+       "location": "left",
+       "relative_size": "large",
+       "orientation": "right"
+      },
+      "action": {
+       "primary_action": "plays with his eyes closed",
+       "body_configuration": "",
+       "motion_detail": "",
+       "interaction": "",
+       "facial_expression": "dreamy"
+      }
+     },
+     {
+      "subject_id": "<subject 2>",
+      "timestamp": "00:00.0-00:06.0",
+      "number_of_subjects": 1,
+      "spatial_position": {
+       "location": "right",
+       "relative_size": "small",
+       "orientation": "left"
+      },
+      "action": {
+       "primary_action": "covers its ears with its wings",
+       "body_configuration": "",
+       "motion_detail": "",
+       "interaction": "",
+       "facial_expression": ""
+      }
+     },
+     {
+      "subject_id": "<subject 1>",
+      "timestamp": "00:03.0-00:06.0",
+      "number_of_subjects": 1,
+      "spatial_position": {
+       "location": "left",
+       "relative_size": "",
+       "orientation": ""
+      },
+      "action": {
+       "primary_action": "stares at the broken string",
+       "body_configuration": "",
+       "motion_detail": "",
+       "interaction": "",
+       "facial_expression": "shocked"
+      }
+     }
+    ],
+    "text_render": [],
+    "causal_events": [
+     {
+      "event_id": "event 1",
+      "timestamp_range": "00:03.0-00:04.0",
+      "trigger": "a hard stroke",
+      "effect_outcome": "the string snaps"
+     }
+    ],
+    "audio": {
+     "dialogue_lines": [],
+     "ambience_deltas": [],
+     "special_audio_events": [
+      {
+       "timestamp": "00:03.0",
+       "sound_description": "a sharp twang",
+       "visual_sync": "the string snaps"
+      }
+     ]
+    }
+   },
+   {
+    "segment_basic_info": {
+     "timestamp_range": "00:06.0-00:10.0",
+     "segment_description": "Close-up of <subject 2>.",
+     "active_background": "",
+     "camera_delta": {
+      "focus": "",
+      "camera_position": "",
+      "composition": "close-up",
+      "camera_movement": {
+       "type": "static camera",
+       "direction": "",
+       "intensity": ""
+      }
+     }
+    },
+    "objects": [],
+    "alive_subjects": [
+     {
+      "subject_id": "<subject 2>",
+      "timestamp": "00:06.0-00:10.0",
+      "number_of_subjects": 1,
+      "spatial_position": {
+       "location": "center",
+       "relative_size": "",
+       "orientation": ""
+      },
+      "action": {
+       "primary_action": "drops its monocle and speaks",
+       "body_configuration": "",
+       "motion_detail": "",
+       "interaction": "",
+       "facial_expression": ""
+      }
+     }
+    ],
+    "text_render": [],
+    "causal_events": [],
+    "audio": {
+     "dialogue_lines": [
+      {
+       "timestamp": "00:07.0-00:09.5",
+       "speaker": "<subject 2>",
+       "text": "Finally. Silence.",
+       "delivery": "dry"
+      }
+     ],
+     "ambience_deltas": [],
+     "special_audio_events": []
+    }
+   }
+  ]
+ }
+}
