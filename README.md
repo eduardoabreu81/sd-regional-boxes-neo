@@ -9,7 +9,7 @@
 [![Forge Neo](https://img.shields.io/badge/Forge-Neo-blue)](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo)
 [![reForge](https://img.shields.io/badge/reForge-Gradio_6-blue)](https://github.com/Panchovix/stable-diffusion-webui-reForge)
 [![Gradio](https://img.shields.io/badge/Gradio-4.40_%7C_6-orange)](https://gradio.app/)
-[![Version](https://img.shields.io/badge/Version-0.13.0-brightgreen)](https://github.com/eduardoabreu81/sd-regional-boxes-neo)
+[![Version](https://img.shields.io/badge/Version-0.14.0-brightgreen)](https://github.com/eduardoabreu81/sd-regional-boxes-neo)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-green.svg)](LICENSE)
 
 > **Extension for [Stable Diffusion WebUI Forge - Neo](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo) and [reForge](https://github.com/Panchovix/stable-diffusion-webui-reForge)**
@@ -39,9 +39,13 @@ For the **PAN 2** video model, the panel becomes a **timeline of the clip**: lay
 
 ## 🆕 What's New
 
-### v0.13.0 - Auto Follows the Cloud API Model
+### v0.14.0 - A Timeline Of Shots For MAGI-2
 
-- **Boxes for hosted models** - while the [Cloud API](https://github.com/eduardoabreu81/sd-cloud-api) extension generates, **Auto** picks the format by the hosted model chosen in its accordion instead of the checkpoint: coordinates for FLUX 3 and Krea v3 Edit, the layout prompt for MOSS-Image and the JSON caption for Ideogram 4. Cloud API then sends the boxes to each model in the field it reads
+- **Timeline for MAGI-2** - with [MAGI-2 for Forge Neo](https://github.com/eduardoabreu81/magi2-forge-neo), the panel becomes a timeline of the clip: split it into shots, drag the cuts, and set the framing and the camera of each one
+- **Nobody stands still by accident** - MAGI-2 moves only what the caption describes, so each shot lists everyone in the clip with an action to fill in, and the panel points out who has none before you generate
+- **Speech and sounds in time** - write who says what, how and when, and place each sound at its moment
+- **Reads captions too** - **Read from prompt** loads a caption in Sand AI's own format and keeps the fields the panel does not show
+- **Reference names** - `@Image1`, `@Video1` and `@Audio1` work in any of the fields
 
 The same LoRA in a box and in the Additional prompt at different weights is left as you wrote it.
 
