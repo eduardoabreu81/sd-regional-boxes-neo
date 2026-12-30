@@ -165,7 +165,7 @@ Full version history: [Changelog](https://github.com/eduardoabreu81/sd-regional-
 - The length follows **Frames** and the **FPS** of the MAGI-2 panel, and the times keep their share of it
 - **Write to prompt** writes [Sand AI's caption](https://github.com/SandAI-org/MAGI-2/blob/main/inference/prompt_enhancement/prompts/t2v.md) (`global_layer` and `dynamic_layer`). **Read from prompt** loads one back, with every field the panel does not show kept as it was; a plain prompt becomes the Scene
 - The names of reference files (`@Image1`, `@Video1`, `@Audio1`) work in any of the fields
-- Needs the MAGI-2 extension for Forge Neo, which turns the caption into the text the model reads, also with sd-dynamic-prompts on
+- Needs the [MAGI-2 extension for Forge Neo](https://github.com/eduardoabreu81/magi2-forge-neo), which turns the caption into the text the model reads, also with sd-dynamic-prompts on
 
 ### ✏️ Editing the Boxes
 
